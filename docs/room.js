@@ -185,6 +185,15 @@
     if (m.payload && m.payload.closed === room) showEnded();
   }).subscribe();
 
+  /* 휴대폰: 화면이 꺼졌다 켜지거나 다른 앱에 다녀오면 연결이 끊겨 있을 수 있으니 다시 동기화 */
+  var hiddenAt = 0;
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (!ended && ready && hiddenAt && Date.now() - hiddenAt > 20000) connect();
+    hiddenAt = 0;
+  });
+  window.addEventListener("online", function () { if (!ended && ready) connect(); });
+
   /* 날짜가 지나 기간이 끝났는지 1분마다 확인 */
   setInterval(function () {
     if (ended || !board) return;
@@ -654,6 +663,7 @@
       tr.appendChild(hc.td);
 
       var tdT = el("td", "total");
+      tdT.setAttribute("data-label", "합계");
       tr.appendChild(tdT);
 
       tbody.appendChild(tr);
@@ -676,6 +686,7 @@
 
   function stepper(id, key, label) {
     var td = el("td", "num");
+    td.setAttribute("data-label", label);
     var wrap = el("div", "stepper");
     var minus = el("button", null, "−");
     var out = el("output");

@@ -2,12 +2,13 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) document.querySelector("meta[name=viewport]").setAttribute("content", "width=device-width, initial-scale=1, maximum-scale=1");</script>
 <title>좌배도 메이커</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@300;400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=20261205c">
+<link rel="stylesheet" href="style.css?v=20261205d">
 <script>
   /* 테마를 먼저 적용해 깜빡임 방지 */
   (function(){ try { var t = localStorage.getItem("seat.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch(e){} })();
@@ -98,7 +99,7 @@
       </div>
 
       <div>
-        <label class="lab" for="pattern">좌석 문자 <span>— 통로는 세로줄( | )로 구분. 예: AC|DEFG|HK · Enter로 적용</span></label>
+        <label class="lab" for="pattern">좌석 문자 <span>— 통로는 세로줄( | )로 구분. 예: AC|DEFG|HK<span class="kbd-only"> · Enter로 적용</span></span></label>
         <input type="text" id="pattern" value="AC|DEFG|HK" autocomplete="off" spellcheck="false">
         <div class="patnote" id="patNote"></div>
       </div>
@@ -114,7 +115,7 @@
       </div>
 
       <div>
-        <label class="lab" for="seatPaste">우리 좌석 번호 <span>— 띄어쓰기·줄바꿈·쉼표 아무거나 · Ctrl+Enter로 표시</span></label>
+        <label class="lab" for="seatPaste">우리 좌석 번호 <span>— 띄어쓰기·줄바꿈·쉼표 아무거나<span class="kbd-only"> · Ctrl+Enter로 표시</span></span></label>
         <textarea id="seatPaste" placeholder="28D&#10;28E&#10;29F&#10;…" spellcheck="false"></textarea>
       </div>
 
@@ -192,9 +193,9 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=20261205c"></script>
-<script src="boards.js?v=20261205c"></script>
-<script src="shared.js?v=20261205c"></script>
-<script src="room.js?v=20261205c"></script>
+<script src="config.js?v=20261205d"></script>
+<script src="boards.js?v=20261205d"></script>
+<script src="shared.js?v=20261205d"></script>
+<script src="room.js?v=20261205d"></script>
 </body>
 </html>
