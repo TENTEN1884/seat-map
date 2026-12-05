@@ -1,0 +1,898 @@
+(function () {
+  "use strict";
+  var S = window.SeatShared;
+
+  /* ================= 접속 정보 ================= */
+  /* 방 이름: 주소의 ?room= 값. 없으면 마지막에 쓰던 방, 그것도 없으면 새 랜덤 방 */
+  function randomRoom() {
+    var a = new Uint8Array(10), chars = "abcdefghijkmnpqrstuvwxyz23456789", out = "";
+    crypto.getRandomValues(a);
+    for (var i = 0; i < a.length; i++) out += chars[a[i] % chars.length];
+    return out;
+  }
+  var params = new URLSearchParams(location.search);
+  var room = (params.get("room") || "").replace(/[^\w-]/g, "").slice(0, 40);
+  var isNewRoom = false;
+  if (!room) {
+    room = store("seat.lastRoom") || "";
+    if (!room) { room = randomRoom(); isNewRoom = true; }
+    params.set("room", room);
+    history.replaceState(null, "", location.pathname + "?" + params.toString() + location.hash);
+  }
+  store("seat.lastRoom", room);
+  var clientId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+  /* 서버와 공유되는 상태 */
+  var state = S.defaultState();
+  var rev = 0, ready = false;
+
+  /* 동기화 보조: 내가 보낸 op의 콜백, 아직 서버에서 돌아오지 않은 변경, 보내기 대기 중 타이머 */
+  var opSeq = 0, pending = {}, inflight = {}, timers = {};
+
+  /* 이 브라우저에만 있는 화면 설정 */
+  var ui = {
+    compact: store("seat.compact") === "1",
+    selecting: false,
+    filter: "all",
+    pasteDirty: false
+  };
+
+  /* 파생 값 & DOM 캐시 */
+  var groups = [], LETTERS = [], COLS = [], oursSet = {}, ORDER = [];
+  var cells = {}, inputs = {}, badges = {}, tRows = {};
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function store(k, v) {
+    try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
+  }
+  var cabin = $("cabin"), tableHost = $("tableHost");
+
+  /* ================= 상태 헬퍼 ================= */
+  function derive() {
+    groups = S.parsePattern(state.pattern);
+    LETTERS = S.lettersOf(groups);
+    COLS = [];
+    groups.forEach(function (g, i) { if (i) COLS.push("|"); g.forEach(function (c) { COLS.push(c); }); });
+    oursSet = {};
+    state.ours.forEach(function (id) { oursSet[id] = true; });
+  }
+  function bag(id) { return state.bags[id] || { c: 0, h: 0 }; }
+  function bagTotal(id) { var b = bag(id); return (b.c | 0) + (b.h | 0); }
+  function nameOf(id) { return state.names[id] || ""; }
+  function shapeString() { return groups.map(function (g) { return g.length; }).join("-"); }
+  function lettersLabel() { return groups.map(function (g) { return g.join(" "); }).join(" · "); }
+
+  function seatNote() {
+    var win = [], aisle = [], mid = [];
+    groups.forEach(function (g, i) {
+      g.forEach(function (c, j) {
+        var isWin = (i === 0 && j === 0) || (i === groups.length - 1 && j === g.length - 1);
+        var isAisle = (i > 0 && j === 0) || (i < groups.length - 1 && j === g.length - 1);
+        (isWin ? win : isAisle ? aisle : mid).push(c);
+      });
+    });
+    var bits = [];
+    if (win.length) bits.push("창측 " + win.join("·"));
+    if (aisle.length) bits.push("통로 " + aisle.join("·"));
+    if (mid.length) bits.push("가운데 " + mid.join("·"));
+    return bits.join(" · ");
+  }
+
+  /* ================= 서버 통신 ================= */
+  function keyOf(op) {
+    if (op.t === "name" || op.t === "bag") return op.t + ":" + op.id;
+    if (op.t === "flight") return "flight";
+    return null;
+  }
+  /* 아직 서버에 확정되지 않은 내 변경이 있는 칸인지 */
+  function held(key) { return !!(key && (inflight[key] || timers[key])); }
+
+  /* ---------- Supabase ---------- */
+  var CFG = window.SEAT_CONFIG || {};
+  var sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
+    auth: { persistSession: false },
+    realtime: { params: { eventsPerSecond: 30 } }
+  });
+
+  function send(op, onApplied) {
+    var opId = clientId + ":" + (++opSeq);
+    if (onApplied) pending[opId] = onApplied;
+    var key = keyOf(op);
+    if (key) inflight[key] = (inflight[key] || 0) + 1;
+    sb.rpc("push_op", { p_room: room, p_op: op, p_by: clientId, p_op_id: opId }).then(function (res) {
+      if (res.error) throw res.error;
+    }).catch(function () {
+      delete pending[opId];
+      toast("저장하지 못했습니다 · 다시 연결합니다");
+      reconnect();
+    });
+  }
+  function sendLater(key, op, ms) {
+    clearTimeout(timers[key]);
+    timers[key] = setTimeout(function () { delete timers[key]; send(op); }, ms);
+  }
+
+  /* 실시간 수신: room_ops 에 새 행이 생기면 rev 순서대로 적용.
+     순서가 비면(gap) DB에서 빠진 변경을 가져와 채운다 */
+  var channel = null, synced = false, buffer = {}, gapFetching = false, retryTimer = null;
+  var snapRev = 0, snapTimer = null;
+
+  function connect() {
+    clearTimeout(retryTimer);
+    synced = false; buffer = {};
+    setConn(ready ? "reconnecting" : "connecting");
+    if (channel) { var old = channel; channel = null; sb.removeChannel(old); }
+    var ch = sb.channel("seatmap:" + room, { config: { presence: { key: clientId } } });
+    channel = ch;
+    ch.on("postgres_changes", { event: "INSERT", schema: "public", table: "room_ops", filter: "room=eq." + room },
+      function (p) { if (channel === ch) onRow(p.new); })
+      .on("presence", { event: "sync" }, function () {
+        if (channel === ch) setPresence(Object.keys(ch.presenceState()).length);
+      })
+      .subscribe(function (status) {
+        if (channel !== ch) return;
+        if (status === "SUBSCRIBED") {
+          ch.track({ at: Date.now() });
+          loadInitial().catch(function () { setConn("reconnecting"); retryTimer = setTimeout(connect, 3000); });
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          synced = false;
+          setConn("reconnecting");
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(connect, 3000);
+        }
+      });
+  }
+  function reconnect() { connect(); }
+
+  async function fetchOps(afterRev) {
+    var out = [], from = afterRev;
+    for (;;) {
+      var res = await sb.from("room_ops").select("rev,op,by,op_id").eq("room", room)
+        .gt("rev", from).order("rev", { ascending: true }).limit(1000);
+      if (res.error) throw res.error;
+      out = out.concat(res.data);
+      if (res.data.length < 1000) return out;
+      from = res.data[res.data.length - 1].rev;
+    }
+  }
+
+  async function loadInitial() {
+    var res = await sb.from("rooms").select("state,snap_rev").eq("id", room).maybeSingle();
+    if (res.error) throw res.error;
+    var base = res.data ? S.normalizeState(res.data.state) : S.defaultState();
+    var baseRev = res.data ? Number(res.data.snap_rev) : 0;
+    var ops = await fetchOps(baseRev);
+
+    state = base; rev = baseRev; snapRev = baseRev;
+    inflight = {};   // 대기 중 타이머(timers)는 그대로 두어 곧 전송되게 한다
+    ops.forEach(function (row) { replayRow(row); });
+    synced = true;
+    drain(true);
+
+    var first = !ready;
+    ready = true;
+    document.body.classList.remove("is-loading");
+    setConn("online");
+    renderAll();
+    if (first && state.ours.length) $("settingsFold").open = false;
+    if (first && isNewRoom) toast("새 좌배도를 만들었습니다 · ‘링크 복사’로 함께 쓸 사람에게 보내세요");
+    maybeSnapshot();
+  }
+
+  /* 화면 갱신 없이 상태에만 적용 (처음 불러올 때) */
+  function replayRow(row) {
+    var r = Number(row.rev);
+    if (r <= rev) return;
+    rev = r;
+    var op = S.sanitizeOp(row.op);
+    if (op) S.applyOp(state, op);
+  }
+
+  function onRow(row) {
+    if (!row || row.rev == null) return;
+    buffer[Number(row.rev)] = row;
+    if (synced) drain(false);
+  }
+
+  function drain(quiet) {
+    while (buffer[rev + 1]) {
+      var row = buffer[rev + 1];
+      delete buffer[rev + 1];
+      if (quiet) replayRow(row);
+      else applyRow(row);
+    }
+    Object.keys(buffer).forEach(function (k) { if (+k <= rev) delete buffer[k]; });
+    if (Object.keys(buffer).length && !gapFetching) {
+      gapFetching = true;
+      fetchOps(rev).then(function (rows) {
+        rows.forEach(function (r) { if (Number(r.rev) > rev) buffer[Number(r.rev)] = r; });
+      }).catch(function () {}).then(function () {
+        gapFetching = false;
+        if (synced) drain(false);
+      });
+    }
+  }
+
+  function applyRow(row) {
+    var r = Number(row.rev);
+    var op = S.sanitizeOp(row.op);
+    if (!op) { rev = r; return; }
+    onOp({ rev: r, op: op, by: row.by, opId: row.op_id });
+    maybeSnapshot();
+  }
+
+  /* 25개 변경마다 전체 상태를 스냅샷으로 저장 → 다음 접속이 빨라짐.
+     내 변경이 아직 확정 전이면 상태가 서버 순서와 다를 수 있으니 미룬다 */
+  function maybeSnapshot() {
+    if (rev - snapRev < 25 || snapTimer) return;
+    snapTimer = setTimeout(function () {
+      snapTimer = null;
+      if (Object.keys(inflight).length || Object.keys(timers).length) { maybeSnapshot(); return; }
+      var r = rev;
+      sb.rpc("save_snapshot", { p_room: room, p_rev: r, p_state: state }).then(function (res) {
+        if (!res.error) snapRev = Math.max(snapRev, r);
+      });
+    }, 1500 + Math.random() * 2000);
+  }
+
+  function onOp(m) {
+    if (m.rev <= rev) return;
+    rev = m.rev;
+    var op = m.op, mine = m.by === clientId, key = keyOf(op);
+
+    if (key && mine) {
+      inflight[key]--;
+      if (inflight[key] <= 0) delete inflight[key];
+    }
+    /* 내가 아직 보내는 중인 칸이면 무시: 내 변경이 서버에서 이 op보다 뒤에 오므로 최종값은 내 것 */
+    if (held(key)) return;
+
+    var info = S.applyOp(state, op);
+
+    switch (op.t) {
+      case "name":
+        paintName(op.id); tally();
+        if (!mine) pulse(op.id);
+        break;
+      case "bag":
+        paintBag(op.id); tally();
+        if (!mine) pulse(op.id);
+        break;
+      case "flight":
+        setIfIdle($("flightNo"), state.flight);
+        syncHeader();
+        break;
+      case "bulk":
+        state.ours.forEach(function (id) { paintBag(id); });
+        tally();
+        break;
+      default:
+        renderAll();
+        if (op.t === "toggle" && !mine) pulse(op.id);
+    }
+
+    if (mine && pending[m.opId]) { var cb = pending[m.opId]; delete pending[m.opId]; cb(info); }
+    else if (!mine) announceRemote(op, info);
+  }
+
+  function announceRemote(op, info) {
+    var who = "다른 사람이 ";
+    var msg = {
+      layout: who + "좌석 배열을 " + shapeString() + "로 바꿨습니다",
+      range: who + "열 범위를 " + state.from + "–" + state.to + "열로 바꿨습니다",
+      mark: who + "우리 좌석을 " + state.ours.length + "석으로 다시 표시했습니다",
+      unmark: who + "우리 좌석 표시를 해제했습니다",
+      bulk: who + "수하물 수량을 일괄 변경했습니다",
+      clear: who + "이름과 수하물을 모두 지웠습니다"
+    }[op.t];
+    if (msg) toast(msg, true);
+  }
+
+  /* ================= 연결 표시 ================= */
+  var presence = 0;
+  function setPresence(n) { presence = n; if (synced) setConn("online"); }
+  function setConn(s) {
+    var live = $("live");
+    var bar = $("netbar");
+    if (s === "online") {
+      live.dataset.state = "online";
+      $("liveText").textContent = presence > 1 ? "실시간 · " + presence + "명 접속 중" : "실시간 · 나만 접속";
+      live.title = "방: " + room;
+      bar.hidden = true;
+      document.body.classList.remove("is-offline");
+    } else if (s === "connecting") {
+      live.dataset.state = "connecting";
+      $("liveText").textContent = "연결 중…";
+    } else {
+      live.dataset.state = "offline";
+      $("liveText").textContent = "연결 끊김";
+      if (ready) {
+        bar.hidden = false;
+        document.body.classList.add("is-offline");
+      }
+    }
+  }
+
+  /* ================= 렌더링 ================= */
+  function setIfIdle(input, v) {
+    v = String(v);
+    if (document.activeElement !== input && input.value !== v) input.value = v;
+  }
+
+  function renderAll() {
+    /* 다시 그려도 입력 중이던 칸의 포커스·커서를 유지 */
+    var a = document.activeElement, aid = a && a.id, sel = null;
+    if (a && a.tagName === "INPUT" && a.type === "text") { try { sel = [a.selectionStart, a.selectionEnd]; } catch (e) {} }
+
+    derive();
+    syncControls();
+    buildMap();
+    buildTable();
+    syncHeader();
+    tally();
+
+    if (aid && !document.body.contains(a)) {
+      var n = $(aid);
+      if (n) {
+        n.focus({ preventScroll: true });
+        if (sel) { try { n.setSelectionRange(sel[0], sel[1]); } catch (e) {} }
+      }
+    }
+  }
+
+  function syncControls() {
+    setIfIdle($("flightNo"), state.flight);
+    setIfIdle($("pattern"), state.pattern);
+    var known = Array.prototype.some.call($("preset").options, function (o) { return o.value === state.pattern; });
+    if (document.activeElement !== $("preset")) $("preset").value = known ? state.pattern : "__custom";
+    setIfIdle($("rowFrom"), state.from);
+    setIfIdle($("rowTo"), state.to);
+    if (!ui.pasteDirty) setIfIdle($("seatPaste"), state.ours.join(" "));
+    setPatNote(shapeString() + " 배열 · 한 열에 " + LETTERS.length + "석", false);
+    setParseMsg(state.ours.length ? state.ours.length + "석 표시됨" : "아직 표시된 좌석이 없습니다", false);
+    $("resetBtn").disabled = !state.ours.length;
+    $("compactToggle").checked = ui.compact;
+    $("selectToggle").checked = ui.selecting;
+  }
+
+  function syncHeader() {
+    $("h1Flight").textContent = state.flight || "항공편";
+    document.title = (state.flight ? state.flight + " " : "") + "좌배도";
+    var ll = $("layoutLabel");
+    ll.textContent = "";
+    ll.appendChild(el("b", null, shapeString()));
+    ll.appendChild(document.createTextNode(" · " + lettersLabel()));
+    $("mapMeta").textContent = shapeString() + " · " + state.from + "–" + state.to + "열";
+    $("rangeLabel").textContent = state.from + "열 – " + state.to + "열";
+    $("cellLabel").textContent = (state.to - state.from + 1) * LETTERS.length + "칸";
+    $("settingsMeta").textContent = (state.flight || "—") + " · " + shapeString() + (state.ours.length ? " · " + state.ours.length + "석" : "");
+    $("seatNote").textContent = seatNote() +
+      " · 위탁 = 카운터에서 부치는 수하물, 핸드캐리 = 기내 반입. 좌석 칸 오른쪽 위 숫자는 그 사람의 수하물 합계입니다.";
+  }
+
+  function setPatNote(msg, bad) {
+    var n = $("patNote");
+    n.textContent = msg;
+    n.classList.toggle("bad", !!bad);
+  }
+  function setParseMsg(text, kind) {
+    var n = $("parseMsg");
+    n.textContent = text;
+    n.classList.toggle("warn", kind === "warn");
+    n.classList.toggle("ok", kind === "ok");
+  }
+
+  /* ---------- 좌석도 ---------- */
+  function buildMap() {
+    cabin.textContent = "";
+    cells = {}; inputs = {}; badges = {}; ORDER = [];
+    cabin.classList.toggle("selecting", ui.selecting);
+    cabin.classList.toggle("has-ours", state.ours.length > 0);
+
+    var hd = el("div", "colhead");
+    hd.appendChild(el("div", "rowlab"));
+    COLS.forEach(function (c) {
+      hd.appendChild(c === "|" ? el("div", "aisle", "·") : el("div", "ch", c));
+    });
+    cabin.appendChild(hd);
+
+    var compact = ui.compact && state.ours.length > 0;
+    var skipped = 0;
+    function gap() {
+      if (!skipped) return;
+      cabin.appendChild(el("div", "gaprow", skipped + "열 생략"));
+      skipped = 0;
+    }
+
+    for (var r = state.from; r <= state.to; r++) {
+      var any = LETTERS.some(function (c) { return oursSet[r + c]; });
+      if (compact && !any) { skipped++; continue; }
+      gap();
+      var row = el("div", "seatrow" + (any ? " has-ours" : ""));
+      row.appendChild(el("div", "rowlab", String(r)));
+      COLS.forEach(function (c) {
+        if (c === "|") row.appendChild(el("div", "aisle"));
+        else makeSeat(row, r + c);
+      });
+      cabin.appendChild(row);
+    }
+    gap();
+
+    var outside = state.ours.filter(function (id) { var n = S.rowOf(id); return n < state.from || n > state.to; });
+    var hint = $("mapHint");
+    hint.textContent = "";
+    if (ui.selecting) {
+      hint.innerHTML = "<b>좌석 선택 모드</b> — 좌석을 누르면 우리 좌석에 추가·해제됩니다. 이름을 입력하려면 모드를 끄세요.";
+    } else if (!state.ours.length) {
+      hint.textContent = "위 설정에 좌석 번호를 붙여넣거나, ‘좌석 선택 모드’를 켜고 좌석을 눌러 우리 좌석을 표시하세요.";
+    } else if (outside.length) {
+      hint.textContent = "현재 열 범위 밖 좌석 " + outside.length + "석(" + outside.slice(0, 4).join(", ") + (outside.length > 4 ? "…" : "") + ")은 좌석도에 보이지 않습니다.";
+    }
+  }
+
+  function makeSeat(row, id) {
+    var ours = !!oursSet[id];
+    var cell = el("div", "seat" + (ours ? " ours" : "") + (nameOf(id).trim() ? " filled" : ""));
+    cell.title = id + (nameOf(id) ? " · " + nameOf(id) : "");
+
+    var code = el("div", "code");
+    code.appendChild(el("span", null, id));
+    var badge = el("span", "bag");
+    code.appendChild(badge);
+
+    var inp = el("input");
+    inp.type = "text"; inp.id = "seat-" + id; inp.autocomplete = "off"; inp.spellcheck = false;
+    inp.maxLength = S.NAME_MAX;
+    inp.setAttribute("aria-label", id + " 이름");
+    inp.value = nameOf(id);
+
+    if (ui.selecting) {
+      inp.readOnly = true; inp.tabIndex = -1;
+      cell.tabIndex = 0;
+      cell.setAttribute("role", "button");
+      cell.setAttribute("aria-pressed", ours ? "true" : "false");
+      cell.setAttribute("aria-label", id + (ours ? " 우리 좌석에서 빼기" : " 우리 좌석에 추가"));
+      cell.addEventListener("click", function () { send({ t: "toggle", id: id }); });
+      cell.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); send({ t: "toggle", id: id }); }
+      });
+    } else {
+      inp.addEventListener("input", function () { setName(id, inp.value); });
+      inp.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        var pool = (ours && state.ours.length) ? state.ours : ORDER;
+        var nx = inputs[pool[pool.indexOf(id) + (e.shiftKey ? -1 : 1)]];
+        if (nx) { nx.focus(); nx.select(); } else inp.blur();
+      });
+    }
+
+    cell.appendChild(code);
+    cell.appendChild(inp);
+    row.appendChild(cell);
+    cells[id] = cell; inputs[id] = inp; badges[id] = badge;
+    ORDER.push(id);
+    paintBadge(id);
+  }
+
+  function paintBadge(id) {
+    if (!badges[id]) return;
+    var t = bagTotal(id);
+    badges[id].textContent = t > 0 ? String(t) : "";
+  }
+
+  function paintName(id) {
+    var v = nameOf(id);
+    if (inputs[id] && inputs[id].value !== v) inputs[id].value = v;
+    if (cells[id]) {
+      cells[id].classList.toggle("filled", v.trim().length > 0);
+      cells[id].title = id + (v ? " · " + v : "");
+    }
+    var t = tRows[id];
+    if (t && t.name.value !== v) t.name.value = v;
+  }
+
+  function paintBag(id) {
+    paintBadge(id);
+    var t = tRows[id];
+    if (!t) return;
+    var b = bag(id);
+    [["c", t.ck], ["h", t.hc]].forEach(function (p) {
+      var v = b[p[0]] | 0;
+      p[1].out.value = String(v);
+      p[1].out.textContent = String(v);
+      p[1].wrap.classList.toggle("set", v > 0);
+      p[1].minus.disabled = v <= 0;
+      p[1].plus.disabled = v >= 99;
+    });
+    var tot = bagTotal(id);
+    t.tot.textContent = tot > 0 ? String(tot) : "–";
+    t.tr.classList.toggle("has-bag", tot > 0);
+  }
+
+  function pulse(id) {
+    [cells[id], tRows[id] && tRows[id].tr].forEach(function (n) {
+      if (!n) return;
+      n.classList.remove("pulse");
+      void n.offsetWidth;
+      n.classList.add("pulse");
+      setTimeout(function () { n.classList.remove("pulse"); }, 1500);
+    });
+  }
+
+  /* ---------- 수하물 표 ---------- */
+  function buildTable() {
+    tableHost.textContent = "";
+    tRows = {};
+    $("tableMeta").textContent = state.ours.length + "명";
+
+    if (!state.ours.length) {
+      var e = el("div", "empty");
+      e.innerHTML = "아직 우리 좌석이 없습니다.<br>좌석 번호를 붙여넣고 <b>우리 좌석 표시</b>를 누르거나, 좌석도에서 <b>좌석 선택 모드</b>로 고르면<br>그 좌석들이 여기에 인원별 수하물 표로 나옵니다.";
+      tableHost.appendChild(e);
+      return;
+    }
+
+    var list = state.ours.filter(function (id) {
+      return ui.filter !== "todo" || !nameOf(id).trim();
+    });
+    if (!list.length) {
+      tableHost.appendChild(el("div", "empty", "모든 인원의 이름이 입력되었습니다."));
+      return;
+    }
+
+    var scroll = el("div", "table-scroll");
+    var tbl = el("table");
+    var thead = el("thead"), hr = el("tr");
+    [["좌석", ""], ["이름", ""], ["위탁", "num"], ["핸드캐리", "num"], ["합계", "num"]].forEach(function (h) {
+      var th = el("th", h[1], h[0]);
+      th.scope = "col";
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+
+    var tbody = el("tbody");
+    list.forEach(function (id) {
+      var tr = el("tr");
+
+      var tdS = el("td", "seatcode");
+      var jump = el("button", null, id);
+      jump.type = "button";
+      jump.title = "좌석도에서 " + id + " 보기";
+      jump.addEventListener("click", function () { jumpTo(id); });
+      tdS.appendChild(jump);
+      tr.appendChild(tdS);
+
+      var tdN = el("td");
+      var ni = el("input");
+      ni.type = "text"; ni.id = "tname-" + id; ni.placeholder = "이름 입력"; ni.autocomplete = "off";
+      ni.maxLength = S.NAME_MAX; ni.spellcheck = false;
+      ni.value = nameOf(id);
+      ni.setAttribute("aria-label", id + " 이름");
+      ni.addEventListener("input", function () { setName(id, ni.value); });
+      ni.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        var nx = list[list.indexOf(id) + (e.shiftKey ? -1 : 1)];
+        var n = nx && $("tname-" + nx);
+        if (n) { n.focus(); n.select(); } else ni.blur();
+      });
+      tdN.appendChild(ni);
+      tr.appendChild(tdN);
+
+      var ck = stepper(id, "c", "위탁");
+      var hc = stepper(id, "h", "핸드캐리");
+      tr.appendChild(ck.td);
+      tr.appendChild(hc.td);
+
+      var tdT = el("td", "total");
+      tr.appendChild(tdT);
+
+      tbody.appendChild(tr);
+      tRows[id] = { tr: tr, name: ni, ck: ck, hc: hc, tot: tdT };
+      paintBag(id);
+    });
+    tbl.appendChild(tbody);
+
+    var tfoot = el("tfoot"), fr = el("tr");
+    var f1 = el("td", "flab", ui.filter === "todo" ? "합계 (전체 인원 기준)" : "합계");
+    f1.colSpan = 2;
+    fr.appendChild(f1);
+    ["footCk", "footHc", "footTot"].forEach(function (fid) { var td = el("td"); td.id = fid; fr.appendChild(td); });
+    tfoot.appendChild(fr);
+    tbl.appendChild(tfoot);
+
+    scroll.appendChild(tbl);
+    tableHost.appendChild(scroll);
+  }
+
+  function stepper(id, key, label) {
+    var td = el("td", "num");
+    var wrap = el("div", "stepper");
+    var minus = el("button", null, "−");
+    var out = el("output");
+    var plus = el("button", null, "+");
+    minus.type = plus.type = "button";
+    minus.id = "st-" + key + "-m-" + id;
+    plus.id = "st-" + key + "-p-" + id;
+    minus.setAttribute("aria-label", id + " " + label + " 하나 빼기");
+    plus.setAttribute("aria-label", id + " " + label + " 하나 더하기");
+    out.setAttribute("aria-label", id + " " + label + " 개수");
+    minus.addEventListener("click", function () { setBag(id, key, (bag(id)[key] | 0) - 1); });
+    plus.addEventListener("click", function () { setBag(id, key, (bag(id)[key] | 0) + 1); });
+    wrap.appendChild(minus); wrap.appendChild(out); wrap.appendChild(plus);
+    td.appendChild(wrap);
+    return { td: td, wrap: wrap, out: out, minus: minus, plus: plus };
+  }
+
+  function jumpTo(id) {
+    var c = cells[id];
+    if (!c) {
+      toast(id + "은(는) 지금 좌석도에 보이지 않습니다 (열 범위 확인)");
+      return;
+    }
+    c.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center", inline: "center" });
+    pulse(id);
+    if (!ui.selecting) inputs[id].focus({ preventScroll: true });
+  }
+
+  function tally() {
+    var done = 0, ck = 0, hc = 0, n = state.ours.length;
+    state.ours.forEach(function (id) {
+      if (nameOf(id).trim()) done++;
+      var b = bag(id);
+      ck += (b.c | 0); hc += (b.h | 0);
+    });
+    $("paxN").textContent = n;
+    $("doneN").textContent = done;
+    $("doneOf").textContent = "/" + n;
+    $("doneBar").style.width = n ? (done / n * 100) + "%" : "0";
+    $("ckN").textContent = ck;
+    $("hcN").textContent = hc;
+    $("fAll").textContent = n;
+    $("fTodo").textContent = n - done;
+    var f;
+    if ((f = $("footCk"))) f.textContent = ck;
+    if ((f = $("footHc"))) f.textContent = hc;
+    if ((f = $("footTot"))) f.textContent = ck + hc;
+    $("settingsMeta").textContent = (state.flight || "—") + " · " + shapeString() + (n ? " · " + n + "석" : "");
+  }
+
+  /* ================= 사용자 입력 → 변경 ================= */
+  function setName(id, v) {
+    var op = { t: "name", id: id, v: S.cleanName(v) };
+    S.applyOp(state, op);       // 내 화면엔 즉시 반영
+    paintName(id);
+    tally();
+    sendLater("name:" + id, op, 150);
+  }
+
+  function setBag(id, key, v) {
+    v = Math.max(0, Math.min(99, v | 0));
+    var b = bag(id);
+    var op = { t: "bag", id: id, c: key === "c" ? v : (b.c | 0), h: key === "h" ? v : (b.h | 0) };
+    S.applyOp(state, op);
+    paintBag(id);
+    tally();
+    send(op);
+  }
+
+  $("flightNo").addEventListener("input", function () {
+    var op = { t: "flight", v: S.cleanFlight($("flightNo").value) };
+    S.applyOp(state, op);
+    syncHeader(); tally();
+    sendLater("flight", op, 300);
+  });
+
+  function applyLayout(str) {
+    var g = S.parsePattern(str);
+    if (!S.validGroups(g)) {
+      setPatNote("좌석 문자를 2개 이상, 통로는 | 로 구분해서 적어주세요. 예: AC|DEFG|HK", true);
+      return;
+    }
+    var p = S.patternString(g);
+    if (p === state.pattern) { $("pattern").value = p; return; }
+    send({ t: "layout", pattern: p }, function (info) {
+      $("pattern").value = state.pattern;
+      if (info.dropped) toast(shapeString() + "로 변경 · 이 배열에 없는 " + info.dropped + "석은 표시 해제");
+      else toast(shapeString() + " 배열로 바꿨습니다");
+    });
+  }
+
+  $("preset").addEventListener("change", function () {
+    var v = $("preset").value;
+    if (v === "__custom") { $("pattern").focus(); $("pattern").select(); return; }
+    applyLayout(v);
+  });
+  $("pattern").addEventListener("change", function () { applyLayout($("pattern").value); });
+  $("pattern").addEventListener("keydown", function (e) {
+    if (e.key === "Enter") { e.preventDefault(); applyLayout($("pattern").value); }
+  });
+
+  function applyRange() {
+    var a = parseInt($("rowFrom").value, 10), b = parseInt($("rowTo").value, 10);
+    if (!(a >= 1)) a = 1;
+    if (!(b >= 1)) b = a;
+    a = Math.min(a, 99); b = Math.min(b, 99);
+    if (b < a) { var t = a; a = b; b = t; }
+    $("rowFrom").value = a; $("rowTo").value = b;
+    if (a === state.from && b === state.to) return;
+    send({ t: "range", from: a, to: b }, function () {
+      toast(state.from + "–" + state.to + "열로 적용했습니다");
+    });
+  }
+  $("rebuildBtn").addEventListener("click", applyRange);
+  ["rowFrom", "rowTo"].forEach(function (fid) {
+    $(fid).addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); applyRange(); } });
+  });
+
+  $("seatPaste").addEventListener("input", function () { ui.pasteDirty = true; });
+  $("seatPaste").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); markSeats(); }
+  });
+  $("applyBtn").addEventListener("click", markSeats);
+
+  function markSeats() {
+    var raw = $("seatPaste").value.toUpperCase();
+    var found = raw.match(/\d{1,2}\s*[A-Z]/g) || [];
+    var seen = {}, list = [], bad = [];
+    found.forEach(function (tok) {
+      var id = tok.replace(/\s+/g, "").replace(/^0+/, "");
+      if (seen[id]) return;
+      seen[id] = true;
+      if (S.isSeat(id) && LETTERS.indexOf(id.slice(-1)) !== -1) list.push(id); else bad.push(id);
+    });
+    if (!list.length) {
+      setParseMsg(bad.length ? "이 배열에 없는 좌석: " + bad.join(", ") : "좌석 번호를 찾지 못했습니다 (예: 28D)", "warn");
+      return;
+    }
+    ui.pasteDirty = false;
+    send({ t: "mark", ids: list }, function (info) {
+      var msg = info.marked + "석 표시 완료";
+      if (info.grew) msg += " · " + state.from + "–" + state.to + "열로 확장";
+      if (bad.length) setParseMsg(msg + " · 이 배열에 없음: " + bad.join(", "), "warn");
+      else setParseMsg(msg, "ok");
+      toast(info.marked + "석을 우리 좌석으로 표시했습니다");
+    });
+  }
+
+  $("resetBtn").addEventListener("click", function () {
+    if (!state.ours.length) return;
+    if (!confirm("우리 좌석 " + state.ours.length + "석 표시를 해제합니다.\n접속한 모든 사람의 화면에서 해제됩니다. (입력한 이름·수하물은 남아 있습니다)")) return;
+    ui.pasteDirty = false;
+    send({ t: "unmark" }, function () { toast("좌석 표시를 해제했습니다"); });
+  });
+
+  function bulk(key, val, msg) {
+    if (!state.ours.length) { toast("먼저 우리 좌석을 표시해 주세요"); return; }
+    send({ t: "bulk", key: key, val: val }, function () { toast(msg); });
+  }
+  $("bulkCk").addEventListener("click", function () { bulk("c", 1, "위탁을 모두 1개로 맞췄습니다"); });
+  $("bulkHc").addEventListener("click", function () { bulk("h", 1, "핸드캐리를 모두 1개로 맞췄습니다"); });
+  $("bulkZero").addEventListener("click", function () {
+    if (!confirm("모든 인원의 수하물을 0개로 바꿉니다. 계속할까요?")) return;
+    bulk("both", 0, "수하물을 모두 0으로 맞췄습니다");
+  });
+
+  $("clearBtn").addEventListener("click", function () {
+    if (!confirm("입력한 이름과 수하물 수량을 모두 지웁니다.\n접속한 모든 사람의 화면에서 지워지며 되돌릴 수 없습니다. 계속할까요?")) return;
+    send({ t: "clear" }, function () { toast("모두 지웠습니다"); });
+  });
+
+  /* 화면 설정 (이 브라우저에만 적용) */
+  $("compactToggle").addEventListener("change", function () {
+    ui.compact = $("compactToggle").checked;
+    store("seat.compact", ui.compact ? "1" : "0");
+    if (ui.compact && !state.ours.length) toast("우리 좌석을 표시하면 그 열만 보여드립니다");
+    buildMap();
+  });
+  $("selectToggle").addEventListener("change", function () {
+    ui.selecting = $("selectToggle").checked;
+    buildMap();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (b) {
+    b.addEventListener("click", function () {
+      ui.filter = b.dataset.filter;
+      Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (x) {
+        x.setAttribute("aria-pressed", x === b ? "true" : "false");
+      });
+      buildTable(); tally();
+    });
+  });
+
+  /* ================= 복사 ================= */
+  function copy(text, ok) {
+    function fallback() {
+      var ta = el("textarea");
+      ta.value = text;
+      ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) {}
+      ta.remove();
+      toast(done ? ok : "복사하지 못했습니다");
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { toast(ok); }, fallback);
+    } else fallback();   // http://192.168.x.x 처럼 보안 컨텍스트가 아닐 때
+  }
+
+  $("copyBtn").addEventListener("click", function () {
+    if (!state.ours.length) { toast("먼저 우리 좌석을 표시해 주세요"); return; }
+    var ck = 0, hc = 0;
+    var lines = [(state.flight || "항공편") + " 좌석 · 수하물 (" + state.ours.length + "명, " + shapeString() + ")", ""];
+    state.ours.forEach(function (id) {
+      var b = bag(id);
+      ck += (b.c | 0); hc += (b.h | 0);
+      var nm = nameOf(id).trim() || "—";
+      var bagtxt = (!(b.c | 0) && !(b.h | 0)) ? "" : "  위탁 " + (b.c | 0) + " / 기내 " + (b.h | 0);
+      lines.push(id + "  " + nm + bagtxt);
+    });
+    lines.push("");
+    lines.push("합계: 인원 " + state.ours.length + "명 · 위탁 " + ck + "개 · 핸드캐리 " + hc + "개 (총 " + (ck + hc) + "개)");
+    copy(lines.join("\n"), "명단을 복사했습니다");
+  });
+
+  $("copyTsvBtn").addEventListener("click", function () {
+    if (!state.ours.length) { toast("먼저 우리 좌석을 표시해 주세요"); return; }
+    var rows = ["편명\t" + (state.flight || ""), "배열\t" + shapeString(), "", "좌석\t이름\t위탁\t핸드캐리\t합계"];
+    var ck = 0, hc = 0;
+    state.ours.forEach(function (id) {
+      var b = bag(id);
+      ck += (b.c | 0); hc += (b.h | 0);
+      rows.push(id + "\t" + nameOf(id).trim() + "\t" + (b.c | 0) + "\t" + (b.h | 0) + "\t" + bagTotal(id));
+    });
+    rows.push("합계\t" + state.ours.length + "명\t" + ck + "\t" + hc + "\t" + (ck + hc));
+    copy(rows.join("\n"), "엑셀에 바로 붙여넣을 수 있습니다");
+  });
+
+  $("newRoomBtn").addEventListener("click", function () {
+    if (!confirm("빈 좌배도를 새 링크로 만듭니다.\n지금 좌배도는 그대로 남아 있고, 현재 주소로 언제든 다시 들어올 수 있습니다.")) return;
+    store("seat.lastRoom", "");
+    location.href = location.pathname + "?room=" + randomRoom();
+  });
+
+  $("shareBtn").addEventListener("click", function () {
+    copy(location.href, "링크를 복사했습니다 · 이 주소로 들어온 사람과 함께 편집됩니다");
+  });
+
+  /* ================= 테마 ================= */
+  var THEMES = [["auto", "◐ 자동"], ["light", "☀ 라이트"], ["dark", "☾ 다크"]];
+  function applyTheme(t) {
+    if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+    else document.documentElement.removeAttribute("data-theme");
+    var lab = THEMES.filter(function (x) { return x[0] === t; })[0] || THEMES[0];
+    $("themeBtn").textContent = lab[1];
+  }
+  var theme = store("seat.theme") || "auto";
+  applyTheme(theme);
+  $("themeBtn").addEventListener("click", function () {
+    var i = THEMES.map(function (x) { return x[0]; }).indexOf(theme);
+    theme = THEMES[(i + 1) % THEMES.length][0];
+    store("seat.theme", theme);
+    applyTheme(theme);
+  });
+
+  /* ================= 토스트 ================= */
+  function toast(msg, remote) {
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.toggle("remote", !!remote);
+    t.classList.add("show");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.classList.remove("show"); }, remote ? 3200 : 2200);
+  }
+
+  /* ================= 시작 ================= */
+  derive();
+  renderAll();
+  connect();
+})();

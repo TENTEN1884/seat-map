@@ -1,0 +1,9 @@
+{
+  "name": "seat-map-live",
+  "version": "2.0.0",
+  "private": true,
+  "description": "단체 좌석·수하물 좌배도 — 여러 사람이 실시간으로 함께 편집 (GitHub Pages + Supabase)",
+  "scripts": {
+    "dev": "node server.js"
+  }
+}

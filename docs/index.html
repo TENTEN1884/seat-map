@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>좌배도 메이커</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@300;400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>
+  /* 테마를 먼저 적용해 깜빡임 방지 */
+  (function(){ try { var t = localStorage.getItem("seat.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch(e){} })();
+</script>
+</head>
+<body class="is-loading">
+
+<div class="netbar" id="netbar" role="status" hidden>
+  <span class="spin" aria-hidden="true"></span>
+  <span id="netbarText">서버와 연결이 끊겼습니다 · 다시 연결하는 중…</span>
+</div>
+
+<div class="wrap">
+  <header>
+    <div class="topbar">
+      <p class="eyebrow">단체 좌석 · 수하물</p>
+      <div class="topactions">
+        <span class="live" id="live" data-state="connecting">
+          <i aria-hidden="true"></i><span id="liveText">연결 중…</span>
+        </span>
+        <button type="button" class="small ghost" id="newRoomBtn" title="빈 좌배도를 새 링크로 만듭니다">새 좌배도</button>
+        <button type="button" class="small ghost" id="shareBtn" title="이 주소를 보내면 같은 화면을 함께 편집합니다">링크 복사</button>
+        <button type="button" class="small ghost" id="themeBtn" aria-label="화면 테마 전환">◐ 자동</button>
+      </div>
+    </div>
+    <h1><span class="fl" id="h1Flight">KE2015</span> 좌배도</h1>
+    <div class="specline">
+      <span id="layoutLabel"><b>2-4-2</b> · A C · D E F G · H K</span>
+      <span id="rangeLabel">1열 – 56열</span>
+      <span id="cellLabel">448칸</span>
+    </div>
+    <hr class="rule">
+  </header>
+
+  <details class="fold" id="settingsFold" open>
+    <summary class="sechead">
+      <h2>설정</h2>
+      <span class="meta" id="settingsMeta"></span>
+      <span class="line"></span>
+      <span class="chev" aria-hidden="true"></span>
+    </summary>
+
+    <div class="panel">
+      <div class="grid2">
+        <div>
+          <label class="lab" for="flightNo">편명</label>
+          <input type="text" id="flightNo" value="KE2015" placeholder="예: KE2015" autocomplete="off" maxlength="12">
+        </div>
+        <div>
+          <label class="lab" for="preset">좌석 배열</label>
+          <select id="preset">
+            <option value="ABC|DEF">3-3 · A B C · D E F</option>
+            <option value="ABC|DEF|GHK">3-3-3 · A B C · D E F · G H K</option>
+            <option value="ABC|DEFG|HJK">3-4-3 · A B C · D E F G · H J K</option>
+            <option value="AC|DEFG|HK" selected>2-4-2 · A C · D E F G · H K</option>
+            <option value="AC|DEG|HK">2-3-2 · A C · D E G · H K</option>
+            <option value="AC|DF">2-2 · A C · D F</option>
+            <option value="A|DG|K">1-2-1 · A · D G · K</option>
+            <option value="__custom">직접 입력</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label class="lab" for="pattern">좌석 문자 <span>— 통로는 세로줄( | )로 구분. 예: AC|DEFG|HK · Enter로 적용</span></label>
+        <input type="text" id="pattern" value="AC|DEFG|HK" autocomplete="off" spellcheck="false">
+        <div class="patnote" id="patNote"></div>
+      </div>
+
+      <div>
+        <label class="lab" for="rowFrom">열 범위</label>
+        <div class="rangerow">
+          <input type="number" id="rowFrom" min="1" max="99" value="1" aria-label="시작 열">
+          <span class="dash">–</span>
+          <input type="number" id="rowTo" min="1" max="99" value="56" aria-label="끝 열">
+          <button type="button" id="rebuildBtn">적용</button>
+        </div>
+      </div>
+
+      <div>
+        <label class="lab" for="seatPaste">우리 좌석 번호 <span>— 띄어쓰기·줄바꿈·쉼표 아무거나 · Ctrl+Enter로 표시</span></label>
+        <textarea id="seatPaste" placeholder="28D&#10;28E&#10;29F&#10;…" spellcheck="false"></textarea>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="primary" id="applyBtn">우리 좌석 표시</button>
+        <button type="button" id="resetBtn">표시 해제</button>
+        <span class="parsemsg" id="parseMsg">아직 표시된 좌석이 없습니다</span>
+      </div>
+    </div>
+  </details>
+
+  <dl class="stats" id="stats">
+    <div class="stat"><dt>인원</dt><dd id="paxN">0</dd></div>
+    <div class="stat is-done">
+      <dt>이름 입력</dt>
+      <dd><span id="doneN">0</span><small id="doneOf">/0</small>
+        <span class="meter" aria-hidden="true"><span id="doneBar"></span></span>
+      </dd>
+    </div>
+    <div class="stat is-bag"><dt>위탁 합계</dt><dd id="ckN">0</dd></div>
+    <div class="stat is-bag"><dt>핸드캐리 합계</dt><dd id="hcN">0</dd></div>
+  </dl>
+
+  <section class="sechead">
+    <h2>좌석도</h2>
+    <span class="meta" id="mapMeta">2-4-2</span>
+    <span class="line"></span>
+  </section>
+
+  <div class="maptools">
+    <label class="switch"><input type="checkbox" id="compactToggle"><span class="track" aria-hidden="true"></span>우리 좌석 열만 보기</label>
+    <label class="switch"><input type="checkbox" id="selectToggle"><span class="track" aria-hidden="true"></span>좌석 선택 모드</label>
+  </div>
+  <p class="maphint" id="mapHint"></p>
+
+  <div class="cabin-scroll"><div class="cabin" id="cabin"></div></div>
+
+  <div class="legend">
+    <span class="k-ours"><i></i>우리 좌석</span>
+    <span class="k-filled"><i></i>이름 입력됨</span>
+    <span class="k-bag"><i></i>수하물 있음</span>
+    <span class="k-live"><i></i>다른 사람이 방금 수정</span>
+  </div>
+
+  <section class="sechead">
+    <h2>인원별 수하물</h2>
+    <span class="meta" id="tableMeta">0명</span>
+    <span class="line"></span>
+  </section>
+
+  <div class="toolbar">
+    <div class="seg" role="group" aria-label="표 필터">
+      <button type="button" class="small" data-filter="all" aria-pressed="true">전체 <b id="fAll">0</b></button>
+      <button type="button" class="small" data-filter="todo" aria-pressed="false">이름 미입력 <b id="fTodo">0</b></button>
+    </div>
+    <span class="spacer"></span>
+    <button type="button" class="small" id="bulkCk">위탁 모두 1</button>
+    <button type="button" class="small" id="bulkHc">핸드캐리 모두 1</button>
+    <button type="button" class="small" id="bulkZero">수하물 전부 0</button>
+  </div>
+
+  <div id="tableHost"></div>
+
+  <div class="toolbar">
+    <button type="button" id="copyBtn">명단 복사 (메신저용)</button>
+    <button type="button" id="copyTsvBtn">표 복사 (엑셀 붙여넣기)</button>
+    <span class="spacer"></span>
+    <button type="button" class="danger" id="clearBtn">이름·수하물 전체 지우기</button>
+  </div>
+  <p class="hint">좌석 칸·표 어느 쪽에 입력해도 같이 반영되고, 같은 링크로 접속한 모든 사람에게 바로 보입니다.</p>
+
+  <footer id="seatNote"></footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="shared.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
