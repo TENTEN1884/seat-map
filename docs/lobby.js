@@ -27,7 +27,7 @@
   var loading = null;
   function load() {
     if (loading) return loading;
-    loading = sb.from("boards").select("id,slot,team,flight,start_date,end_date,closed_at").order("slot")
+    loading = sb.from("boards").select("id,slot,team,flight,flight_ret,start_date,end_date,closed_at").order("slot")
       .then(function (res) {
         loading = null;
         if (res.error) throw res.error;
@@ -95,10 +95,17 @@
     title.appendChild(a);
     card.appendChild(title);
 
-    var meta = el("div", "slot-meta");
-    if (b.flight) meta.appendChild(el("span", "fl", b.flight));
-    meta.appendChild(el("span", null, B.period(b)));
-    card.appendChild(meta);
+    card.appendChild(el("div", "slot-meta", B.period(b)));
+    var fl = el("div", "slot-flights");
+    [["출국", b.flight, b.start_date, "out"], ["귀국", b.flight_ret, b.end_date, "ret"]].forEach(function (x) {
+      var a2 = el("a", "flightchip");
+      a2.href = roomUrl(b.id) + "&leg=" + x[3];
+      a2.title = b.team + " " + x[0] + "편 좌배도 열기";
+      a2.appendChild(el("span", "fc-k", x[0] + " " + B.fmt(x[2])));
+      a2.appendChild(el("span", "fl" + (x[1] ? "" : " unset"), x[1] || "편명 미입력"));
+      fl.appendChild(a2);
+    });
+    card.appendChild(fl);
     card.appendChild(el("div", "slot-note", B.fmt(B.lastViewDay(b)) + "까지 열람 · 이후 자동 정리"));
 
     var act = el("div", "slot-actions");
@@ -136,11 +143,9 @@
     editing = b;
     var today = B.kstToday();
     $("dlgTitle").textContent = b ? "방 정보 수정" : "새 좌배도 만들기";
-    $("dlgSub").textContent = b ? (b.slot + "/" + B.SLOTS + " · 편명과 좌석은 방 안에서 바꿀 수 있어요") : (wantSlot + "/" + B.SLOTS + " 자리에 만듭니다");
+    $("dlgSub").textContent = (b ? b.slot : wantSlot) + "/" + B.SLOTS + (b ? " · " : " 자리에 만듭니다 · ") + "출국편·귀국편 편명과 좌석은 방 안에서 입력해요";
     $("dlgSubmit").textContent = b ? "저장" : "만들기";
-    $("fFlightWrap").hidden = !!b;
     $("fTeam").value = b ? b.team : "";
-    $("fFlight").value = "";
     $("fStart").value = b ? b.start_date : today;
     $("fEnd").value = b ? b.end_date : B.addDays(today, 3);
     $("fErr").textContent = "";
@@ -157,7 +162,7 @@
     if (e < s) { note.textContent = "종료일이 시작일보다 빠릅니다."; note.classList.add("bad"); return; }
     note.classList.remove("bad");
     var days = B.diffDays(s, e) + 1;
-    note.textContent = days + "일 일정 · " + B.fmt(B.lastViewDay({ end_date: e })) + "까지 열람할 수 있고, 그 뒤에는 목록과 링크에서 사라집니다 (데이터는 서버에 보관).";
+    note.textContent = days + "일 일정 · 출국편 " + B.fmt(s) + " / 귀국편 " + B.fmt(e) + ". " + B.fmt(B.lastViewDay({ end_date: e })) + "까지 열람할 수 있고, 그 뒤에는 목록과 링크에서 사라집니다 (데이터는 서버에 보관).";
   }
   ["fStart", "fEnd"].forEach(function (id) { $(id).addEventListener("input", updateNote); });
   $("fStart").addEventListener("change", function () {
@@ -179,7 +184,7 @@
 
     var req = editing
       ? sb.rpc("update_board", { p_id: editing.id, p_team: team, p_start: s, p_end: e })
-      : sb.rpc("create_board", { p_team: team, p_flight: $("fFlight").value.trim(), p_start: s, p_end: e, p_slot: wantSlot });
+      : sb.rpc("create_board", { p_team: team, p_flight: "", p_start: s, p_end: e, p_slot: wantSlot });
     var wasEdit = !!editing;
     req.then(function (res) {
       submit.disabled = false;

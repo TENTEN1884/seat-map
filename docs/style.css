@@ -486,3 +486,42 @@ footer{font-size:12px; color:var(--muted); line-height:1.7; border-top:1px solid
 .dlg-err:empty{display:none}
 .dlg-actions{display:flex; justify-content:flex-end; gap:8px}
 [hidden]{display:none !important}
+
+/* ================= 출국편 / 귀국편 탭 ================= */
+.legtabs{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:16px}
+.legtab{
+  display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:left;
+  padding:11px 14px 12px; border-radius:12px; position:relative;
+  background:var(--surface); border:1px solid var(--line); color:var(--ink-2);
+}
+.legtab:hover{border-color:var(--jade)}
+.legtab[aria-selected="true"]{
+  background:var(--jade-wash); border-color:var(--jade); color:var(--ink);
+  box-shadow:inset 0 -3px 0 var(--jade);
+}
+.tab-top{display:flex; align-items:baseline; gap:8px; width:100%}
+.tab-name{font-size:14px; font-weight:600}
+.legtab[aria-selected="true"] .tab-name{color:var(--jade)}
+.tab-date{font-size:12px; color:var(--muted); margin-left:auto; font-family:"IBM Plex Mono",monospace}
+.tab-flight{font-family:"IBM Plex Mono",monospace; font-size:16px; font-weight:600; letter-spacing:.03em; color:var(--ink)}
+.tab-flight.unset, #h1Flight.unset{color:var(--void); font-weight:500}
+.tab-sum{font-size:11.5px; color:var(--muted)}
+.legtab.has-news::after{
+  content:""; position:absolute; top:10px; right:10px; width:8px; height:8px; border-radius:50%;
+  background:var(--live); box-shadow:0 0 0 3px var(--live-wash);
+}
+.legtab.has-news .tab-date{margin-right:14px}
+#h1Leg{color:var(--jade)}
+@media (max-width:420px){ .tab-flight{font-size:14px} .legtab{padding:10px 11px} }
+
+/* 로비 카드의 출국·귀국 편 */
+.slot-flights{display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:4px}
+.flightchip{
+  display:flex; flex-direction:column; gap:1px; padding:7px 10px; border-radius:9px;
+  border:1px solid var(--line-soft); background:var(--surface-2); text-decoration:none; color:inherit;
+}
+.flightchip:hover{border-color:var(--jade)}
+.flightchip:focus-visible{outline:2px solid var(--focus); outline-offset:2px}
+.fc-k{font-size:11px; color:var(--muted)}
+.flightchip .fl{font-family:"IBM Plex Mono",monospace; font-size:14px; font-weight:600; letter-spacing:.03em}
+.flightchip .fl.unset{color:var(--void); font-weight:500; font-size:12.5px}

@@ -47,7 +47,19 @@
       <span class="period" id="periodLabel"></span>
       <span class="status" id="statusPill"></span>
     </div>
-    <h1><span class="fl" id="h1Flight">KE2015</span> 좌배도</h1>
+    <div class="legtabs" role="tablist" aria-label="항공편 선택">
+      <button type="button" role="tab" class="legtab" id="tab-out" aria-selected="true" aria-controls="roomBody">
+        <span class="tab-top"><span class="tab-name">출국편</span><span class="tab-date"></span></span>
+        <span class="tab-flight">편명 미입력</span>
+        <span class="tab-sum">좌석 미표시</span>
+      </button>
+      <button type="button" role="tab" class="legtab" id="tab-ret" aria-selected="false" aria-controls="roomBody" tabindex="-1">
+        <span class="tab-top"><span class="tab-name">귀국편</span><span class="tab-date"></span></span>
+        <span class="tab-flight">편명 미입력</span>
+        <span class="tab-sum">좌석 미표시</span>
+      </button>
+    </div>
+    <h1><span id="h1Leg">출국편</span> <span class="fl" id="h1Flight">편명 미입력</span></h1>
     <div class="specline">
       <span id="layoutLabel"><b>2-4-2</b> · A C · D E F G · H K</span>
       <span id="rangeLabel">1열 – 56열</span>
@@ -68,7 +80,7 @@
       <div class="grid2">
         <div>
           <label class="lab" for="flightNo">편명</label>
-          <input type="text" id="flightNo" value="KE2015" placeholder="예: KE2015" autocomplete="off" maxlength="12">
+          <input type="text" id="flightNo" value="" placeholder="예: KE2015" autocomplete="off" maxlength="12">
         </div>
         <div>
           <label class="lab" for="preset">좌석 배열</label>

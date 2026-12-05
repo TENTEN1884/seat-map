@@ -42,7 +42,7 @@
   }
 
   function defaultState() {
-    return { flight: "KE2015", pattern: DEFAULT_PATTERN, from: 1, to: 56, ours: [], names: {}, bags: {} };
+    return { flight: "", pattern: DEFAULT_PATTERN, from: 1, to: 56, ours: [], names: {}, bags: {} };
   }
 
   function normalizeState(s) {
@@ -78,7 +78,26 @@
   }
 
   /* 클라이언트가 보낸 op를 검증·정리. 이상하면 null */
+  /* 한 방 = 출국편(out) + 귀국편(ret). 모든 변경(op)은 어느 편인지(leg)를 가진다 */
+  var LEGS = ["out", "ret"];
+  function defaultRoom() { return { out: defaultState(), ret: defaultState() }; }
+  function normalizeRoom(s) {
+    s = s && typeof s === "object" ? s : {};
+    /* 예전 형식(편 구분 없이 저장된 상태)은 출국편으로 본다 */
+    if (!s.out && !s.ret && (s.pattern || s.ours || s.names || s.bags)) return { out: normalizeState(s), ret: defaultState() };
+    return { out: normalizeState(s.out), ret: normalizeState(s.ret) };
+  }
   function sanitizeOp(op) {
+    if (!op || typeof op !== "object") return null;
+    var l = op.leg == null ? "out" : op.leg;   // 예전 기록(편 구분 없음)은 출국편
+    if (LEGS.indexOf(l) === -1) return null;
+    var o = sanitizeLegOp(op);
+    if (o) o.leg = l;
+    return o;
+  }
+  function applyOp(room, op) { return applyLegOp(room[op.leg], op); }
+
+  function sanitizeLegOp(op) {
     if (!op || typeof op !== "object") return null;
     switch (op.t) {
       case "flight": return { t: "flight", v: cleanFlight(op.v) };
@@ -105,7 +124,7 @@
   }
 
   /* 상태에 op 적용 (상태를 직접 바꿈). 화면 안내용 정보를 돌려준다 */
-  function applyOp(s, op) {
+  function applyLegOp(s, op) {
     var letters = lettersOf(parsePattern(s.pattern));
     var sort = seatSorter(letters);
     function expand(ids) {
@@ -181,6 +200,7 @@
     countSeats: countSeats, validGroups: validGroups, seatSorter: seatSorter,
     cleanName: cleanName, cleanFlight: cleanFlight, isSeat: isSeat, rowOf: rowOf,
     defaultState: defaultState, normalizeState: normalizeState,
-    sanitizeOp: sanitizeOp, applyOp: applyOp
+    LEGS: LEGS, defaultRoom: defaultRoom, normalizeRoom: normalizeRoom,
+    sanitizeOp: sanitizeOp, applyOp: applyOp, applyLegOp: applyLegOp
   };
 });

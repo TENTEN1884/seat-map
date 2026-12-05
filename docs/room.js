@@ -11,7 +11,12 @@
   var clientId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
   /* 서버와 공유되는 상태 */
-  var state = S.defaultState();
+  var LEG_LABEL = { out: "출국편", ret: "귀국편" };
+  var full = S.defaultRoom();
+  var leg = (new URLSearchParams(location.search).get("leg") === "ret") ? "ret" : "out";
+  var legFromUrl = /[?&]leg=(out|ret)/.test(location.search);
+  var state = full[leg];
+  var unseen = { out: false, ret: false };   // 다른 사람이 안 보고 있는 편을 수정했는지
   var rev = 0, ready = false;
 
   /* 동기화 보조: 내가 보낸 op의 콜백, 아직 서버에서 돌아오지 않은 변경, 보내기 대기 중 타이머 */
@@ -74,8 +79,8 @@
 
   /* ================= 서버 통신 ================= */
   function keyOf(op) {
-    if (op.t === "name" || op.t === "bag") return op.t + ":" + op.id;
-    if (op.t === "flight") return "flight";
+    if (op.t === "name" || op.t === "bag") return op.leg + ":" + op.t + ":" + op.id;
+    if (op.t === "flight") return op.leg + ":flight";
     return null;
   }
   /* 아직 서버에 확정되지 않은 내 변경이 있는 칸인지 */
@@ -88,12 +93,17 @@
     realtime: { params: { eventsPerSecond: 30 } }
   });
 
+  var sendChain = Promise.resolve();
   function send(op, onApplied) {
+    if (!op.leg) op.leg = leg;
     var opId = clientId + ":" + (++opSeq);
     if (onApplied) pending[opId] = onApplied;
     var key = keyOf(op);
     if (key) inflight[key] = (inflight[key] || 0) + 1;
-    sb.rpc("push_op", { p_room: room, p_op: op, p_by: clientId, p_op_id: opId }).then(function (res) {
+    /* 보낸 순서대로 서버에 도착하도록 한 번에 하나씩 전송 (빠르게 + 두 번 눌러도 2가 되게) */
+    sendChain = sendChain.then(function () {
+      return sb.rpc("push_op", { p_room: room, p_op: op, p_by: clientId, p_op_id: opId });
+    }).then(function (res) {
       if (res.error) throw res.error;
     }).catch(function (err) {
       delete pending[opId];
@@ -102,7 +112,8 @@
       reconnect();
     });
   }
-  function sendLater(key, op, ms) {
+  function sendLater(op, ms) {
+    var key = keyOf(op);
     clearTimeout(timers[key]);
     timers[key] = setTimeout(function () { delete timers[key]; send(op); }, ms);
   }
@@ -153,7 +164,8 @@
     var pill = $("statusPill");
     pill.textContent = st.label;
     pill.className = "status s-" + st.key;
-    document.title = b.team + " · " + (state.flight || "좌배도");
+    renderTabs();
+    document.title = b.team + " · " + LEG_LABEL[leg] + (state.flight ? " " + state.flight : "") + " · 좌배도";
   }
 
   function showEnded() {
@@ -193,17 +205,17 @@
   }
 
   async function loadInitial() {
-    var bres = await sb.from("boards").select("id,slot,team,flight,start_date,end_date,closed_at").eq("id", room).maybeSingle();
+    var bres = await sb.from("boards").select("id,slot,team,flight,flight_ret,start_date,end_date,closed_at").eq("id", room).maybeSingle();
     if (bres.error) throw bres.error;
     if (!bres.data || !B.isActive(bres.data)) { showEnded(); return; }
     setBoard(bres.data);
     var res = await sb.from("rooms").select("state,snap_rev").eq("id", room).maybeSingle();
     if (res.error) throw res.error;
-    var base = res.data ? S.normalizeState(res.data.state) : S.defaultState();
+    var base = res.data ? S.normalizeRoom(res.data.state) : S.defaultRoom();
     var baseRev = res.data ? Number(res.data.snap_rev) : 0;
     var ops = await fetchOps(baseRev);
 
-    state = base; rev = baseRev; snapRev = baseRev;
+    full = base; state = full[leg]; rev = baseRev; snapRev = baseRev;
     inflight = {};   // 대기 중 타이머(timers)는 그대로 두어 곧 전송되게 한다
     ops.forEach(function (row) { replayRow(row); });
     synced = true;
@@ -211,6 +223,9 @@
 
     var first = !ready;
     ready = true;
+    if (first && !legFromUrl && board && B.diffDays(B.kstToday(), board.start_date) < 0) {
+      leg = "ret"; state = full[leg];   // 출국일이 지났으면 귀국편부터 보여주기
+    }
     document.body.classList.remove("is-loading");
     setConn("online");
     renderAll();
@@ -224,7 +239,7 @@
     if (r <= rev) return;
     rev = r;
     var op = S.sanitizeOp(row.op);
-    if (op) S.applyOp(state, op);
+    if (op) S.applyOp(full, op);
   }
 
   function onRow(row) {
@@ -268,7 +283,7 @@
       snapTimer = null;
       if (Object.keys(inflight).length || Object.keys(timers).length) { maybeSnapshot(); return; }
       var r = rev;
-      sb.rpc("save_snapshot", { p_room: room, p_rev: r, p_state: state }).then(function (res) {
+      sb.rpc("save_snapshot", { p_room: room, p_rev: r, p_state: full }).then(function (res) {
         if (!res.error) snapRev = Math.max(snapRev, r);
       });
     }, 1500 + Math.random() * 2000);
@@ -286,7 +301,17 @@
     /* 내가 아직 보내는 중인 칸이면 무시: 내 변경이 서버에서 이 op보다 뒤에 오므로 최종값은 내 것 */
     if (held(key)) return;
 
-    var info = S.applyOp(state, op);
+    var info = S.applyOp(full, op);
+
+    if (op.leg !== leg) {
+      if (!mine) unseen[op.leg] = true;
+      renderTabs();
+      if (mine && pending[m.opId]) { var cb0 = pending[m.opId]; delete pending[m.opId]; cb0(info); }
+      else if (!mine && ["layout", "range", "mark", "unmark", "bulk", "clear"].indexOf(op.t) !== -1) {
+        toast("다른 사람이 " + LEG_LABEL[op.leg] + "을 수정했습니다", true);
+      }
+      return;
+    }
 
     switch (op.t) {
       case "name":
@@ -299,7 +324,7 @@
         break;
       case "flight":
         setIfIdle($("flightNo"), state.flight);
-        syncHeader();
+        syncHeader(); renderTabs();
         break;
       case "bulk":
         state.ours.forEach(function (id) { paintBag(id); });
@@ -315,7 +340,7 @@
   }
 
   function announceRemote(op, info) {
-    var who = "다른 사람이 ";
+    var who = "다른 사람이 " + LEG_LABEL[op.leg] + " ";
     var msg = {
       layout: who + "좌석 배열을 " + shapeString() + "로 바꿨습니다",
       range: who + "열 범위를 " + state.from + "–" + state.to + "열로 바꿨습니다",
@@ -369,6 +394,7 @@
     buildTable();
     syncHeader();
     tally();
+    renderTabs();
 
     if (aid && !document.body.contains(a)) {
       var n = $(aid);
@@ -395,8 +421,10 @@
   }
 
   function syncHeader() {
-    $("h1Flight").textContent = state.flight || "항공편";
-    document.title = (board ? board.team + " · " : "") + (state.flight ? state.flight + " " : "") + "좌배도";
+    $("h1Leg").textContent = LEG_LABEL[leg];
+    $("h1Flight").textContent = state.flight || "편명 미입력";
+    $("h1Flight").classList.toggle("unset", !state.flight);
+    document.title = (board ? board.team + " · " : "") + LEG_LABEL[leg] + (state.flight ? " " + state.flight : "") + " · 좌배도";
     var ll = $("layoutLabel");
     ll.textContent = "";
     ll.appendChild(el("b", null, shapeString()));
@@ -695,33 +723,86 @@
     if ((f = $("footCk"))) f.textContent = ck;
     if ((f = $("footHc"))) f.textContent = hc;
     if ((f = $("footTot"))) f.textContent = ck + hc;
-    $("settingsMeta").textContent = (state.flight || "—") + " · " + shapeString() + (n ? " · " + n + "석" : "");
+    $("settingsMeta").textContent = LEG_LABEL[leg] + " · " + (state.flight || "편명 미입력") + " · " + shapeString() + (n ? " · " + n + "석" : "");
+    renderTabs();
   }
+
+  /* ================= 출국편 / 귀국편 탭 ================= */
+  function legSummary(l) {
+    var st = full[l], done = 0, bags = 0;
+    st.ours.forEach(function (id) {
+      if ((st.names[id] || "").trim()) done++;
+      var b = st.bags[id];
+      if (b) bags += (b.c | 0) + (b.h | 0);
+    });
+    return { pax: st.ours.length, done: done, bags: bags };
+  }
+  function renderTabs() {
+    ["out", "ret"].forEach(function (l) {
+      var t = $("tab-" + l);
+      if (!t) return;
+      var st = full[l], sum = legSummary(l);
+      var date = board ? B.fmt(l === "out" ? board.start_date : board.end_date) : "";
+      t.setAttribute("aria-selected", l === leg ? "true" : "false");
+      t.tabIndex = l === leg ? 0 : -1;
+      t.querySelector(".tab-date").textContent = date;
+      t.querySelector(".tab-flight").textContent = st.flight || "편명 미입력";
+      t.querySelector(".tab-flight").classList.toggle("unset", !st.flight);
+      t.querySelector(".tab-sum").textContent = sum.pax
+        ? sum.pax + "명 · 이름 " + sum.done + "/" + sum.pax + " · 수하물 " + sum.bags + "개"
+        : "좌석 미표시";
+      t.classList.toggle("has-news", !!unseen[l] && l !== leg);
+    });
+  }
+  function switchLeg(l) {
+    if (l === leg) return;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    leg = l;
+    state = full[leg];
+    unseen[l] = false;
+    ui.pasteDirty = false;
+    var p = new URLSearchParams(location.search);
+    p.set("leg", l);
+    history.replaceState(null, "", location.pathname + "?" + p.toString());
+    renderAll();
+    $("settingsFold").open = !state.ours.length;
+  }
+  ["out", "ret"].forEach(function (l) {
+    $("tab-" + l).addEventListener("click", function () { switchLeg(l); });
+    $("tab-" + l).addEventListener("keydown", function (e) {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        var other = l === "out" ? "ret" : "out";
+        switchLeg(other);
+        $("tab-" + other).focus();
+      }
+    });
+  });
 
   /* ================= 사용자 입력 → 변경 ================= */
   function setName(id, v) {
-    var op = { t: "name", id: id, v: S.cleanName(v) };
-    S.applyOp(state, op);       // 내 화면엔 즉시 반영
+    var op = { t: "name", leg: leg, id: id, v: S.cleanName(v) };
+    S.applyOp(full, op);       // 내 화면엔 즉시 반영
     paintName(id);
     tally();
-    sendLater("name:" + id, op, 150);
+    sendLater(op, 150);
   }
 
   function setBag(id, key, v) {
     v = Math.max(0, Math.min(99, v | 0));
     var b = bag(id);
-    var op = { t: "bag", id: id, c: key === "c" ? v : (b.c | 0), h: key === "h" ? v : (b.h | 0) };
-    S.applyOp(state, op);
+    var op = { t: "bag", leg: leg, id: id, c: key === "c" ? v : (b.c | 0), h: key === "h" ? v : (b.h | 0) };
+    S.applyOp(full, op);
     paintBag(id);
     tally();
     send(op);
   }
 
   $("flightNo").addEventListener("input", function () {
-    var op = { t: "flight", v: S.cleanFlight($("flightNo").value) };
-    S.applyOp(state, op);
+    var op = { t: "flight", leg: leg, v: S.cleanFlight($("flightNo").value) };
+    S.applyOp(full, op);
     syncHeader(); tally();
-    sendLater("flight", op, 300);
+    sendLater(op, 300);
   });
 
   function applyLayout(str) {
@@ -861,7 +942,7 @@
   $("copyBtn").addEventListener("click", function () {
     if (!state.ours.length) { toast("먼저 우리 좌석을 표시해 주세요"); return; }
     var ck = 0, hc = 0;
-    var lines = [(state.flight || "항공편") + " 좌석 · 수하물 (" + state.ours.length + "명, " + shapeString() + ")", ""];
+    var lines = [(board ? board.team + " " : "") + LEG_LABEL[leg] + " " + (state.flight || "") + " 좌석 · 수하물 (" + state.ours.length + "명, " + shapeString() + ")", ""];
     state.ours.forEach(function (id) {
       var b = bag(id);
       ck += (b.c | 0); hc += (b.h | 0);
@@ -876,7 +957,7 @@
 
   $("copyTsvBtn").addEventListener("click", function () {
     if (!state.ours.length) { toast("먼저 우리 좌석을 표시해 주세요"); return; }
-    var rows = ["편명\t" + (state.flight || ""), "배열\t" + shapeString(), "", "좌석\t이름\t위탁\t핸드캐리\t합계"];
+    var rows = ["팀\t" + (board ? board.team : ""), "구분\t" + LEG_LABEL[leg], "편명\t" + (state.flight || ""), "배열\t" + shapeString(), "", "좌석\t이름\t위탁\t핸드캐리\t합계"];
     var ck = 0, hc = 0;
     state.ours.forEach(function (id) {
       var b = bag(id);
