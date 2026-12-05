@@ -1,0 +1,20 @@
+# Supabase 무료 프로젝트는 7일간 활동이 없으면 일시정지됩니다.
+# 매일 한 번 데이터베이스에 가벼운 요청을 보내 계속 깨어 있게 합니다.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # 매일 12:17 (한국 시간)
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://joyqbxxsqnejzxdupjnc.supabase.co/rest/v1/rooms?select=id&limit=1" \
+            -H "apikey: sb_publishable_SD35a8WaoHCkbxOfJwOmmg_0dPNRRru")
+          echo "HTTP $code"
+          test "$code" = "200"
