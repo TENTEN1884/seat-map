@@ -3,23 +3,11 @@
   var S = window.SeatShared;
 
   /* ================= 접속 정보 ================= */
-  /* 방 이름: 주소의 ?room= 값. 없으면 마지막에 쓰던 방, 그것도 없으면 새 랜덤 방 */
-  function randomRoom() {
-    var a = new Uint8Array(10), chars = "abcdefghijkmnpqrstuvwxyz23456789", out = "";
-    crypto.getRandomValues(a);
-    for (var i = 0; i < a.length; i++) out += chars[a[i] % chars.length];
-    return out;
-  }
-  var params = new URLSearchParams(location.search);
-  var room = (params.get("room") || "").replace(/[^\w-]/g, "").slice(0, 40);
-  var isNewRoom = false;
-  if (!room) {
-    room = store("seat.lastRoom") || "";
-    if (!room) { room = randomRoom(); isNewRoom = true; }
-    params.set("room", room);
-    history.replaceState(null, "", location.pathname + "?" + params.toString() + location.hash);
-  }
-  store("seat.lastRoom", room);
+  /* 방 이름: 주소의 ?room= 값. 없으면 전체 일정(목록)으로 */
+  var room = (new URLSearchParams(location.search).get("room") || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+  if (!room) { location.replace("./"); return; }
+  var B = window.SeatBoards;
+  var board = null, ended = false;
   var clientId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
   /* 서버와 공유되는 상태 */
@@ -107,8 +95,9 @@
     if (key) inflight[key] = (inflight[key] || 0) + 1;
     sb.rpc("push_op", { p_room: room, p_op: op, p_by: clientId, p_op_id: opId }).then(function (res) {
       if (res.error) throw res.error;
-    }).catch(function () {
+    }).catch(function (err) {
       delete pending[opId];
+      if (/room closed/.test(String(err && err.message))) { showEnded(); return; }
       toast("저장하지 못했습니다 · 다시 연결합니다");
       reconnect();
     });
@@ -124,6 +113,7 @@
   var snapRev = 0, snapTimer = null;
 
   function connect() {
+    if (ended) return;
     clearTimeout(retryTimer);
     synced = false; buffer = {};
     setConn(ready ? "reconnecting" : "connecting");
@@ -132,6 +122,8 @@
     channel = ch;
     ch.on("postgres_changes", { event: "INSERT", schema: "public", table: "room_ops", filter: "room=eq." + room },
       function (p) { if (channel === ch) onRow(p.new); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "boards", filter: "id=eq." + room },
+        function (p) { if (channel === ch && p.new && p.new.id) setBoard(p.new); })
       .on("presence", { event: "sync" }, function () {
         if (channel === ch) setPresence(Object.keys(ch.presenceState()).length);
       })
@@ -150,6 +142,44 @@
   }
   function reconnect() { connect(); }
 
+  /* ---------- 방 정보 (팀 · 기간) ---------- */
+  function setBoard(b) {
+    if (!B.isActive(b)) { showEnded(); return; }
+    board = b;
+    var st = B.status(b);
+    $("slotBadge").textContent = b.slot + "/" + B.SLOTS;
+    $("teamName").textContent = b.team;
+    $("periodLabel").textContent = B.period(b) + " · " + B.fmt(B.lastViewDay(b)) + "까지 열람";
+    var pill = $("statusPill");
+    pill.textContent = st.label;
+    pill.className = "status s-" + st.key;
+    document.title = b.team + " · " + (state.flight || "좌배도");
+  }
+
+  function showEnded() {
+    if (ended) return;
+    ended = true;
+    clearTimeout(retryTimer);
+    if (channel) { var old = channel; channel = null; sb.removeChannel(old); }
+    $("roomView").hidden = true;
+    $("netbar").hidden = true;
+    document.body.classList.remove("is-loading", "is-offline");
+    $("endedView").hidden = false;
+    document.title = "열 수 없는 방 · 좌배도";
+  }
+
+  /* 목록에서 이 방을 종료하면 바로 알림 받기 */
+  sb.channel(B.LOBBY_CHANNEL).on("broadcast", { event: "changed" }, function (m) {
+    if (m.payload && m.payload.closed === room) showEnded();
+  }).subscribe();
+
+  /* 날짜가 지나 기간이 끝났는지 1분마다 확인 */
+  setInterval(function () {
+    if (ended || !board) return;
+    if (!B.isActive(board)) { showEnded(); return; }
+    setBoard(board);
+  }, 60000);
+
   async function fetchOps(afterRev) {
     var out = [], from = afterRev;
     for (;;) {
@@ -163,6 +193,10 @@
   }
 
   async function loadInitial() {
+    var bres = await sb.from("boards").select("id,slot,team,flight,start_date,end_date,closed_at").eq("id", room).maybeSingle();
+    if (bres.error) throw bres.error;
+    if (!bres.data || !B.isActive(bres.data)) { showEnded(); return; }
+    setBoard(bres.data);
     var res = await sb.from("rooms").select("state,snap_rev").eq("id", room).maybeSingle();
     if (res.error) throw res.error;
     var base = res.data ? S.normalizeState(res.data.state) : S.defaultState();
@@ -181,7 +215,6 @@
     setConn("online");
     renderAll();
     if (first && state.ours.length) $("settingsFold").open = false;
-    if (first && isNewRoom) toast("새 좌배도를 만들었습니다 · ‘링크 복사’로 함께 쓸 사람에게 보내세요");
     maybeSnapshot();
   }
 
@@ -363,7 +396,7 @@
 
   function syncHeader() {
     $("h1Flight").textContent = state.flight || "항공편";
-    document.title = (state.flight ? state.flight + " " : "") + "좌배도";
+    document.title = (board ? board.team + " · " : "") + (state.flight ? state.flight + " " : "") + "좌배도";
     var ll = $("layoutLabel");
     ll.textContent = "";
     ll.appendChild(el("b", null, shapeString()));
@@ -852,12 +885,6 @@
     });
     rows.push("합계\t" + state.ours.length + "명\t" + ck + "\t" + hc + "\t" + (ck + hc));
     copy(rows.join("\n"), "엑셀에 바로 붙여넣을 수 있습니다");
-  });
-
-  $("newRoomBtn").addEventListener("click", function () {
-    if (!confirm("빈 좌배도를 새 링크로 만듭니다.\n지금 좌배도는 그대로 남아 있고, 현재 주소로 언제든 다시 들어올 수 있습니다.")) return;
-    store("seat.lastRoom", "");
-    location.href = location.pathname + "?room=" + randomRoom();
   });
 
   $("shareBtn").addEventListener("click", function () {

@@ -378,3 +378,111 @@ footer{font-size:12px; color:var(--muted); line-height:1.7; border-top:1px solid
   #newRoomBtn{display:none}
   .topactions{flex-wrap:wrap}
 }
+
+/* ================= 링크 버튼 · 공통 ================= */
+.btnlink{
+  display:inline-flex; align-items:center; justify-content:center;
+  font-size:13px; font-weight:500; text-decoration:none;
+  color:var(--ink); background:var(--surface);
+  border:1px solid var(--line); border-radius:8px; padding:7px 14px;
+  transition:border-color .12s ease, filter .12s ease;
+}
+.btnlink:hover{border-color:var(--jade)}
+.btnlink.primary{background:var(--jade); border-color:var(--jade); color:var(--paper)}
+.btnlink.primary:hover{filter:brightness(1.08)}
+.btnlink:focus-visible, .backlink:focus-visible, .team a:focus-visible{outline:2px solid var(--focus); outline-offset:2px}
+.backlink{
+  font-size:13px; font-weight:500; color:var(--ink-2); text-decoration:none;
+  padding:4px 8px 4px 0; border-radius:6px;
+}
+.backlink:hover{color:var(--jade)}
+
+.slotbadge{
+  display:inline-flex; align-items:center;
+  font-family:"IBM Plex Mono",monospace; font-size:11px; font-weight:600; letter-spacing:.04em;
+  color:var(--jade); background:var(--jade-wash);
+  border-radius:999px; padding:2px 8px; white-space:nowrap;
+}
+.status{font-size:11.5px; font-weight:500; white-space:nowrap; color:var(--muted)}
+.status:empty{display:none}
+.s-soon{color:var(--live)}
+.s-live{color:var(--jade)}
+.s-last{color:var(--amber)}
+
+/* 방 페이지 상단의 팀·기간 줄 */
+.boardline{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:12px; font-size:14px}
+.boardline b{font-weight:600}
+.boardline .period{color:var(--ink-2); font-size:13px}
+.boardline .status{
+  border:1px solid currentColor; border-radius:999px; padding:1px 8px; font-size:11px;
+}
+.boardline + h1{margin-top:6px}
+
+/* 기간이 끝난 방 */
+.ended{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px}
+.ended[hidden]{display:none}
+.ended-card{
+  max-width:440px; background:var(--surface); border:1px solid var(--line); border-radius:14px;
+  padding:28px 26px; display:flex; flex-direction:column; gap:12px; align-items:flex-start;
+}
+.ended-card h1{font-size:26px; margin:0}
+.ended-card p{margin:0; color:var(--ink-2); font-size:14px; line-height:1.7}
+.ended-card .eyebrow{color:var(--muted)}
+
+/* ================= 로비 ================= */
+.lede{margin:12px 0 0; color:var(--ink-2); font-size:14px; line-height:1.7; max-width:560px}
+.lede b{color:var(--ink); font-weight:600}
+.lobby #usageLabel b{font-family:"IBM Plex Mono",monospace; color:var(--jade); font-size:15px}
+
+.slots{display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:12px}
+@media (max-width:640px){ .slots{grid-template-columns:1fr} }
+.slot{
+  background:var(--surface); border:1px solid var(--line); border-radius:14px;
+  padding:16px 16px 14px; display:flex; flex-direction:column; gap:6px; min-height:178px;
+  position:relative; text-align:left; font:inherit; color:inherit;
+}
+.slot.is-live{border-color:color-mix(in srgb, var(--jade) 55%, var(--line)); box-shadow:inset 3px 0 0 var(--jade)}
+.slot.is-last{box-shadow:inset 3px 0 0 var(--amber)}
+.slot.is-soon{box-shadow:inset 3px 0 0 var(--live)}
+.slot-top{display:flex; align-items:center; justify-content:space-between; gap:8px}
+.team{margin:6px 0 0; font-size:21px; font-weight:600; letter-spacing:-.01em; line-height:1.25; overflow-wrap:anywhere}
+.team a{color:inherit; text-decoration:none; border-radius:4px}
+.team a:hover{color:var(--jade)}
+.slot-meta{display:flex; flex-wrap:wrap; gap:4px 10px; font-size:13px; color:var(--ink-2)}
+.slot-meta .fl{font-family:"IBM Plex Mono",monospace; font-weight:500; color:var(--ink); letter-spacing:.03em}
+.slot-note{font-size:11.5px; color:var(--muted)}
+.slot-actions{display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; padding-top:10px}
+.slot-actions .btnlink{padding:5px 14px; font-size:12.5px}
+
+.slot-empty{
+  border-style:dashed; background:transparent; cursor:pointer;
+  align-items:center; justify-content:center; gap:4px; text-align:center;
+  transition:border-color .12s ease, background .12s ease;
+}
+.slot-empty .slotbadge{position:absolute; top:14px; left:14px; color:var(--muted); background:var(--surface-2)}
+.slot-empty .plus{font-size:26px; line-height:1; color:var(--jade); font-weight:300}
+.slot-empty .empty-label{font-size:14px; font-weight:600; color:var(--ink)}
+.slot-empty .empty-sub{font-size:12px; color:var(--muted)}
+.slot-empty:hover{border-color:var(--jade); background:var(--jade-wash)}
+.slot-empty:focus-visible{outline:2px solid var(--focus); outline-offset:2px}
+
+/* 만들기·수정 창 */
+.dlg{
+  border:1px solid var(--line); border-radius:16px; padding:0; width:min(440px, calc(100vw - 28px));
+  background:var(--surface); color:var(--ink); box-shadow:0 24px 60px -20px rgba(0,0,0,.45);
+}
+.dlg::backdrop{background:rgba(14,22,20,.45)}
+.dlg form{padding:22px 22px 18px; display:flex; flex-direction:column; gap:14px}
+.dlg h2{margin:0; font-size:19px; font-weight:600}
+.dlg-sub{margin:-8px 0 0; font-size:12.5px; color:var(--muted)}
+.dlg-fields{display:flex; flex-direction:column; gap:14px}
+.dlg input[type=text], .dlg input[type=date]{width:100%; font-family:inherit; font-size:14px; color:var(--ink); background:var(--paper); border:1px solid var(--line-soft); border-radius:8px; padding:9px 10px}
+.dlg input[type=date]{font-family:"IBM Plex Mono",monospace}
+.dlg input:focus-visible{outline:2px solid var(--focus); outline-offset:1px}
+#fFlight{font-family:"IBM Plex Mono",monospace; text-transform:uppercase; letter-spacing:.04em}
+.dlg-note{margin:0; font-size:12px; color:var(--muted); line-height:1.6}
+.dlg-note.bad{color:var(--amber)}
+.dlg-err{margin:0; font-size:12.5px; color:var(--danger); font-weight:500}
+.dlg-err:empty{display:none}
+.dlg-actions{display:flex; justify-content:flex-end; gap:8px}
+[hidden]{display:none !important}
