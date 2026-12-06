@@ -1,6 +1,7 @@
 (function () {
   "use strict";
   var B = window.SeatBoards;
+  var R = window.SeatRoster;
   var CFG = window.SEAT_CONFIG || {};
   var sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: false } });
 
@@ -27,7 +28,7 @@
   var loading = null;
   function load() {
     if (loading) return loading;
-    loading = sb.from("boards").select("id,slot,team,flight,flight_ret,start_date,end_date,closed_at").order("slot")
+    loading = sb.from("boards").select("id,slot,team,artist,flight,flight_ret,start_date,end_date,closed_at").order("slot")
       .then(function (res) {
         loading = null;
         if (res.error) throw res.error;
@@ -89,6 +90,7 @@
     top.appendChild(el("span", "status s-" + st.key, st.label));
     card.appendChild(top);
 
+    if (b.artist) card.appendChild(el("div", "slot-artist", b.artist));
     var title = el("h2", "team");
     var a = el("a", null, b.team);
     a.href = roomUrl(b.id);
@@ -139,19 +141,73 @@
 
   /* ================= 만들기 · 수정 ================= */
   var dlg = $("boardDialog");
+  var OTHER = "__other", FREE = "__free";
+
+  /* 팀 · 아티스트 고르기 (라디오 버튼 모양 칩) */
+  function chipGroup(host, name, items) {
+    host.textContent = "";
+    items.forEach(function (it) {
+      var lab = el("label", "chip" + (it[0] === OTHER || it[0] === FREE ? " chip-alt" : ""));
+      var inp = el("input");
+      inp.type = "radio"; inp.name = name; inp.value = it[0];
+      lab.appendChild(inp);
+      lab.appendChild(el("span", null, it[1]));
+      host.appendChild(lab);
+    });
+  }
+  function names(list) { return list.map(function (x) { return [x.name, x.name]; }); }
+  chipGroup($("teamChips"), "team", names(R.TEAMS).concat([[OTHER, "그 외 ▾"], [FREE, "자유 기입"]]));
+  chipGroup($("otherChips"), "teamOther", names(R.OTHER_TEAMS));
+  chipGroup($("artistChips"), "artist", names(R.ARTISTS).concat([[OTHER, "그 외"]]));
+
+  function radioVal(name) {
+    var r = dlg.querySelector('input[name="' + name + '"]:checked');
+    return r ? r.value : "";
+  }
+  function setRadio(name, v) {
+    Array.prototype.forEach.call(dlg.querySelectorAll('input[name="' + name + '"]'), function (r) { r.checked = r.value === v; });
+  }
+  function syncPick() {
+    var t = radioVal("team");
+    $("otherChips").hidden = t !== OTHER;
+    $("fTeam").hidden = t !== FREE;
+    $("fArtist").hidden = radioVal("artist") !== OTHER;
+  }
+  dlg.addEventListener("change", function (e) {
+    if (!e.target || e.target.type !== "radio") return;
+    syncPick();
+    $("fErr").textContent = "";
+    if (e.target.name === "team" && e.target.value === FREE) $("fTeam").focus();
+    if (e.target.name === "artist" && e.target.value === OTHER) $("fArtist").focus();
+  });
+
+  function fillPick(b) {
+    setRadio("team", ""); setRadio("teamOther", ""); setRadio("artist", "");
+    $("fTeam").value = ""; $("fArtist").value = "";
+    if (b) {
+      var kind = R.teamKind(b.team);
+      if (kind === "preset") setRadio("team", b.team);
+      else if (kind === "other") { setRadio("team", OTHER); setRadio("teamOther", b.team); }
+      else { setRadio("team", FREE); $("fTeam").value = b.team; }
+      if (R.artist(b.artist)) setRadio("artist", b.artist);
+      else if (b.artist) { setRadio("artist", OTHER); $("fArtist").value = b.artist; }
+    }
+    syncPick();
+  }
+
   function openDialog(b) {
     editing = b;
     var today = B.kstToday();
     $("dlgTitle").textContent = b ? "방 정보 수정" : "새 좌배도 만들기";
-    $("dlgSub").textContent = (b ? b.slot : wantSlot) + "/" + B.SLOTS + (b ? " · " : " 자리에 만듭니다 · ") + "출국편·귀국편 편명과 좌석은 방 안에서 입력해요";
+    $("dlgSub").textContent = (b ? b.slot : wantSlot) + "/" + B.SLOTS + (b ? " · " : " 자리에 만듭니다 · ") + "편명·좌석·탑승자는 방 안에서 골라요";
     $("dlgSubmit").textContent = b ? "저장" : "만들기";
-    $("fTeam").value = b ? b.team : "";
+    fillPick(b);
     $("fStart").value = b ? b.start_date : today;
     $("fEnd").value = b ? b.end_date : B.addDays(today, 3);
     $("fErr").textContent = "";
     updateNote();
     if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");
-    setTimeout(function () { $("fTeam").focus(); }, 30);
+    setTimeout(function () { var c = dlg.querySelector('input[name="team"]:checked') || dlg.querySelector('input[name="team"]'); if (c) c.focus(); }, 30);
   }
   function closeDialog() { if (dlg.open) dlg.close(); editing = null; }
 
@@ -173,9 +229,15 @@
 
   $("boardForm").addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var team = $("fTeam").value.trim(), s = $("fStart").value, e = $("fEnd").value;
+    var s = $("fStart").value, e = $("fEnd").value;
     var err = $("fErr");
+    var t = radioVal("team"), a = radioVal("artist");
+    var team = t === FREE ? $("fTeam").value.trim() : t === OTHER ? radioVal("teamOther") : t;
+    var artist = a === OTHER ? $("fArtist").value.trim() : a;
+    if (!t) { err.textContent = "팀을 골라 주세요."; return; }
+    if (t === OTHER && !team) { err.textContent = "그 외 팀 중 하나를 골라 주세요."; return; }
     if (!team) { err.textContent = "팀 이름을 입력해 주세요."; $("fTeam").focus(); return; }
+    if (!a) { err.textContent = "아티스트를 골라 주세요."; return; }
     if (!s || !e) { err.textContent = "시작일과 종료일을 골라 주세요."; return; }
     if (e < s) { err.textContent = "종료일이 시작일보다 빠릅니다."; return; }
     var submit = $("dlgSubmit");
@@ -183,8 +245,8 @@
     err.textContent = "";
 
     var req = editing
-      ? sb.rpc("update_board", { p_id: editing.id, p_team: team, p_start: s, p_end: e })
-      : sb.rpc("create_board", { p_team: team, p_flight: "", p_start: s, p_end: e, p_slot: wantSlot });
+      ? sb.rpc("update_board", { p_id: editing.id, p_team: team, p_start: s, p_end: e, p_artist: artist })
+      : sb.rpc("create_board", { p_team: team, p_flight: "", p_start: s, p_end: e, p_slot: wantSlot, p_artist: artist });
     var wasEdit = !!editing;
     req.then(function (res) {
       submit.disabled = false;

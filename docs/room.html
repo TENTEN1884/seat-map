@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@300;400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=20261205d">
+<link rel="stylesheet" href="style.css?v=20261206a">
 <script>
   /* 테마를 먼저 적용해 깜빡임 방지 */
   (function(){ try { var t = localStorage.getItem("seat.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch(e){} })();
@@ -45,6 +45,7 @@
     <div class="boardline" id="boardLine">
       <span class="slotbadge" id="slotBadge">–/5</span>
       <b id="teamName">불러오는 중…</b>
+      <span class="artisttag" id="artistTag" hidden></span>
       <span class="period" id="periodLabel"></span>
       <span class="status" id="statusPill"></span>
     </div>
@@ -130,7 +131,7 @@
   <dl class="stats" id="stats">
     <div class="stat"><dt>인원</dt><dd id="paxN">0</dd></div>
     <div class="stat is-done">
-      <dt>이름 입력</dt>
+      <dt>탑승자 지정</dt>
       <dd><span id="doneN">0</span><small id="doneOf">/0</small>
         <span class="meter" aria-hidden="true"><span id="doneBar"></span></span>
       </dd>
@@ -155,7 +156,7 @@
 
   <div class="legend">
     <span class="k-ours"><i></i>우리 좌석</span>
-    <span class="k-filled"><i></i>이름 입력됨</span>
+    <span class="k-filled"><i></i>탑승자 지정됨</span>
     <span class="k-bag"><i></i>수하물 있음</span>
     <span class="k-live"><i></i>다른 사람이 방금 수정</span>
   </div>
@@ -169,7 +170,7 @@
   <div class="toolbar">
     <div class="seg" role="group" aria-label="표 필터">
       <button type="button" class="small" data-filter="all" aria-pressed="true">전체 <b id="fAll">0</b></button>
-      <button type="button" class="small" data-filter="todo" aria-pressed="false">이름 미입력 <b id="fTodo">0</b></button>
+      <button type="button" class="small" data-filter="todo" aria-pressed="false">미지정 <b id="fTodo">0</b></button>
     </div>
     <span class="spacer"></span>
     <button type="button" class="small" id="bulkCk">위탁 모두 1</button>
@@ -185,17 +186,41 @@
     <span class="spacer"></span>
     <button type="button" class="danger" id="clearBtn">이름·수하물 전체 지우기</button>
   </div>
-  <p class="hint">좌석 칸·표 어느 쪽에 입력해도 같이 반영되고, 같은 링크로 접속한 모든 사람에게 바로 보입니다.</p>
+  <p class="hint">좌석 칸이나 표의 이름 칸을 누르면 탑승자를 고를 수 있어요. 어느 쪽에서 골라도 같이 반영되고, 같은 링크로 접속한 모든 사람에게 바로 보입니다.</p>
 
   <footer id="seatNote"></footer>
 </div>
 
+<dialog class="dlg picker" id="picker" aria-labelledby="pkTitle">
+  <div class="pk-head">
+    <div>
+      <h2 id="pkTitle">–</h2>
+      <p class="dlg-sub" id="pkSub">누가 앉나요?</p>
+    </div>
+    <button type="button" class="small ghost" id="pkClose">닫기</button>
+  </div>
+  <div class="pk-body" id="pkBody"></div>
+  <form class="pk-free" id="pkFree" novalidate>
+    <label class="lab" for="pkInput">직접 입력 <span>— 매니저, 스타일리스트 등</span></label>
+    <div class="pk-roles" id="pkRoles"></div>
+    <div class="pk-row">
+      <input type="text" id="pkInput" maxlength="40" placeholder="예: 매니저 홍길동" autocomplete="off" spellcheck="false">
+      <button type="submit" class="primary">넣기</button>
+    </div>
+  </form>
+  <div class="pk-foot">
+    <span class="pk-now" id="pkNow"></span>
+    <button type="button" class="small danger" id="pkClear">이 자리 비우기</button>
+  </div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=20261205d"></script>
-<script src="boards.js?v=20261205d"></script>
-<script src="shared.js?v=20261205d"></script>
-<script src="room.js?v=20261205d"></script>
+<script src="config.js?v=20261206a"></script>
+<script src="boards.js?v=20261206a"></script>
+<script src="shared.js?v=20261206a"></script>
+<script src="roster.js?v=20261206a"></script>
+<script src="room.js?v=20261206a"></script>
 </body>
 </html>

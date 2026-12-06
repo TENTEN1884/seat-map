@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@300;400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=20261205d">
+<link rel="stylesheet" href="style.css?v=20261206a">
 <script>
   /* 예전 링크(index.html?room=…)는 방 페이지로 */
   if (/[?&]room=/.test(location.search)) location.replace("room.html" + location.search);
@@ -55,10 +55,17 @@
     <h2 id="dlgTitle">새 좌배도 만들기</h2>
     <p class="dlg-sub" id="dlgSub"></p>
     <div class="dlg-fields">
-      <div>
-        <label class="lab" for="fTeam">팀 이름</label>
-        <input type="text" id="fTeam" maxlength="30" placeholder="예: 재팬팀, 중국 사업팀" autocomplete="off" required>
-      </div>
+      <fieldset class="pick">
+        <legend class="lab">팀 이름</legend>
+        <div class="chips" id="teamChips" role="radiogroup" aria-label="팀 이름"></div>
+        <div class="chips sub" id="otherChips" role="radiogroup" aria-label="그 외 팀" hidden></div>
+        <input type="text" id="fTeam" maxlength="30" placeholder="팀 이름을 직접 입력" autocomplete="off" aria-label="팀 이름 직접 입력" hidden>
+      </fieldset>
+      <fieldset class="pick">
+        <legend class="lab">아티스트</legend>
+        <div class="chips" id="artistChips" role="radiogroup" aria-label="아티스트"></div>
+        <input type="text" id="fArtist" maxlength="30" placeholder="아티스트명 (비워 둬도 됩니다)" autocomplete="off" aria-label="아티스트명 직접 입력" hidden>
+      </fieldset>
       <div class="grid2">
         <div>
           <label class="lab" for="fStart">시작일 <span>(출국)</span></label>
@@ -82,8 +89,9 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=20261205d"></script>
-<script src="boards.js?v=20261205d"></script>
-<script src="lobby.js?v=20261205d"></script>
+<script src="config.js?v=20261206a"></script>
+<script src="boards.js?v=20261206a"></script>
+<script src="roster.js?v=20261206a"></script>
+<script src="lobby.js?v=20261206a"></script>
 </body>
 </html>

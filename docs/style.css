@@ -260,13 +260,21 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   background:var(--amber-wash); border-radius:3px; padding:0 3px; line-height:11px;
 }
 .seat .bag:empty{display:none}
-.seat input{
-  flex:1; width:100%; min-width:0;
-  border:0; background:transparent; border-radius:0;
-  font-family:inherit; font-size:13px; font-weight:500; color:var(--ink);
-  padding:0 5px 5px; line-height:1;
+.seat{cursor:pointer}
+.seat .nm{
+  flex:1; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  font-size:12.5px; font-weight:600; color:var(--ink); line-height:1.15;
+  padding:3px 5px 4px; word-break:keep-all; overflow-wrap:anywhere; align-self:stretch;
+  margin-top:auto; max-height:calc(2 * 1.15em + 7px);
 }
-.seat input:focus{outline:none}
+.seat .nm:empty{display:none}
+.seat:not(.filled)::after{
+  content:"+"; position:absolute; left:0; right:0; bottom:6px; text-align:center;
+  font-size:14px; line-height:1; color:var(--void); opacity:0; transition:opacity .12s ease;
+}
+.seat.ours:not(.filled)::after{opacity:.9; color:color-mix(in srgb, var(--jade) 55%, transparent)}
+.seat:not(.filled):hover::after{opacity:1}
+.cabin.selecting .seat::after{content:none}
 .seat:hover{border-color:var(--line)}
 .seat:focus-within{border-color:var(--jade); box-shadow:0 0 0 2px color-mix(in srgb,var(--jade) 25%,transparent)}
 .seat.ours{border-color:var(--jade); border-color:color-mix(in srgb, var(--jade) 45%, var(--line))}
@@ -279,12 +287,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 
 /* 좌석 선택 모드 */
 .cabin.selecting .seat{cursor:pointer}
-.cabin.selecting .seat input{pointer-events:none; cursor:pointer}
 .cabin.selecting .seat:not(.ours):hover{border-style:dashed; border-color:var(--jade); opacity:1}
-.cabin.selecting .seat.ours::after{
+.cabin.selecting .seat.ours::before{
   content:"✓"; position:absolute; right:4px; bottom:3px; font-size:10px; color:var(--jade); font-weight:700;
 }
-.cabin.selecting .seat.ours.filled::after{display:none}
+.cabin.selecting .seat.ours.filled::before{display:none}
 
 /* 다른 사람이 수정한 칸 반짝임 */
 .seat.pulse, tr.pulse td{animation:pulse 1.4s ease-out}
@@ -319,6 +326,13 @@ td input[type=text]{
   font-size:14px; font-weight:500; padding:11px 12px;
 }
 td input[type=text]:focus{outline:none}
+.namebtn{
+  width:100%; min-width:110px; text-align:left; border:0; border-radius:0; background:transparent;
+  font-size:14px; font-weight:600; color:var(--ink); padding:11px 12px; display:flex; align-items:center; gap:6px;
+}
+.namebtn::after{content:"▾"; margin-left:auto; font-size:10px; color:var(--muted)}
+.namebtn.unset{color:var(--muted); font-weight:400}
+.namebtn:hover{background:var(--jade-wash)}
 td.num{width:116px; text-align:center}
 .stepper{display:inline-flex; align-items:center; border:1px solid var(--line-soft); border-radius:8px; background:var(--paper); overflow:hidden}
 .stepper button{
@@ -594,4 +608,83 @@ button, .btnlink, .legtab, .seat, .switch{-webkit-tap-highlight-color:transparen
   .slot{min-height:0}
   .topactions .small{padding:6px 9px}
   .live{padding:4px 8px}
+}
+
+/* ================= 팀 · 아티스트 고르기 (방 만들기) ================= */
+.pick{border:0; margin:0; padding:0; min-width:0; display:flex; flex-direction:column; gap:8px}
+.pick legend.lab{padding:0}
+.chips{display:flex; flex-wrap:wrap; gap:6px}
+.chips.sub{padding:8px; border-radius:10px; background:var(--surface-2); border:1px dashed var(--line)}
+.chip{position:relative; cursor:pointer}
+.chip input{position:absolute; opacity:0; width:1px; height:1px}
+.chip span{
+  display:inline-flex; align-items:center; min-height:34px; padding:6px 13px; border-radius:999px;
+  border:1px solid var(--line); background:var(--surface); font-size:13.5px; font-weight:500; color:var(--ink-2);
+  transition:background .12s ease, border-color .12s ease;
+}
+.chip:hover span{border-color:var(--jade)}
+.chip input:checked + span{background:var(--jade); border-color:var(--jade); color:var(--paper)}
+.chip input:focus-visible + span{outline:2px solid var(--focus); outline-offset:2px}
+.chip-alt span{border-style:dashed}
+.chip-alt input:checked + span{border-style:solid}
+.slot-artist{
+  align-self:flex-start; margin-top:4px; font-size:11.5px; font-weight:600; letter-spacing:.02em;
+  color:var(--live); background:var(--live-wash); border-radius:999px; padding:2px 9px;
+}
+.slot-artist + .team{margin-top:2px}
+.artisttag{
+  font-size:12px; font-weight:600; color:var(--live); background:var(--live-wash);
+  border-radius:999px; padding:2px 9px;
+}
+
+/* ================= 탑승자 고르기 ================= */
+.picker{width:min(520px, calc(100vw - 28px)); max-height:min(720px, calc(100vh - 40px)); max-height:min(720px, calc(100dvh - 40px))}
+.picker[open]{display:flex; flex-direction:column}
+.pk-head{display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:18px 20px 10px; border-bottom:1px solid var(--line-soft)}
+.pk-head h2{font-family:"IBM Plex Mono",monospace; letter-spacing:.02em}
+.pk-head .dlg-sub{margin:2px 0 0}
+.pk-body{flex:1; min-height:0; overflow-y:auto; padding:6px 20px 12px; overscroll-behavior:contain}
+.pk-sec{padding-top:12px}
+.pk-sec h3{margin:0 0 8px; display:flex; align-items:baseline; gap:8px; font-size:13px}
+.pk-sec h3 b{font-weight:600}
+.pk-sec h3 span{font-size:11.5px; font-weight:400; color:var(--muted)}
+.pk-empty{margin:0; font-size:12.5px; color:var(--muted); padding:10px 12px; border:1px dashed var(--line); border-radius:10px}
+.pk-grid{display:grid; grid-template-columns:repeat(auto-fill, minmax(92px, 1fr)); gap:6px}
+.pchip{
+  display:flex; flex-direction:column; align-items:flex-start; gap:1px; text-align:left;
+  padding:8px 10px; border-radius:10px; min-height:44px; justify-content:center;
+  border:1px solid var(--line); background:var(--surface); color:var(--ink);
+}
+.pchip:hover{border-color:var(--jade); background:var(--jade-wash)}
+.pchip .pn{font-size:14px; font-weight:600; line-height:1.2; overflow-wrap:anywhere}
+.pchip .ps{font-family:"IBM Plex Mono",monospace; font-size:10.5px; color:var(--muted); line-height:1.1}
+.pchip.is-taken{background:var(--surface-2); color:var(--ink-2)}
+.pchip.is-taken .pn{font-weight:500}
+.pchip.is-here{background:var(--jade); border-color:var(--jade); color:var(--paper)}
+.pchip.is-here .ps{color:var(--paper); opacity:.8; font-family:inherit}
+.pk-free{padding:12px 20px 10px; border-top:1px solid var(--line-soft); background:var(--surface-2); display:flex; flex-direction:column}
+.pk-free .lab{margin-bottom:6px}
+.pk-roles{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px}
+.pk-row{display:flex; gap:8px}
+.pk-row input{
+  flex:1; min-width:0; font-family:inherit; font-size:14px; color:var(--ink);
+  background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:9px 10px;
+}
+.pk-foot{display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 20px 14px; background:var(--surface-2)}
+.pk-now{font-size:12.5px; color:var(--muted)}
+
+@media (hover:none), (pointer:coarse){
+  .pk-row input{font-size:16px}
+}
+@media (max-width:560px){
+  /* 휴대폰: 아래에서 올라오는 시트 */
+  .picker{
+    width:100%; max-width:100%; margin:auto 0 0; border-radius:18px 18px 0 0; border-bottom:0;
+    max-height:88vh; max-height:88dvh;
+  }
+  .picker .pk-foot{padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+  .pk-head, .pk-body, .pk-free, .pk-foot{padding-left:16px; padding-right:16px}
+  .pk-grid{grid-template-columns:repeat(3, 1fr)}
+  .seat .nm{font-size:11.5px; padding:2px 4px 4px}
+  .namebtn{min-width:0; padding:9px 8px}
 }

@@ -7,6 +7,7 @@
   var room = (new URLSearchParams(location.search).get("room") || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
   if (!room) { location.replace("./"); return; }
   var B = window.SeatBoards;
+  var R = window.SeatRoster;
   var board = null, ended = false;
   var clientId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
@@ -32,7 +33,7 @@
 
   /* 파생 값 & DOM 캐시 */
   var groups = [], LETTERS = [], COLS = [], oursSet = {}, ORDER = [];
-  var cells = {}, inputs = {}, badges = {}, tRows = {};
+  var cells = {}, nameEls = {}, badges = {}, tRows = {};
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -160,11 +161,14 @@
     var st = B.status(b);
     $("slotBadge").textContent = b.slot + "/" + B.SLOTS;
     $("teamName").textContent = b.team;
+    $("artistTag").textContent = b.artist || "";
+    $("artistTag").hidden = !b.artist;
     $("periodLabel").textContent = B.period(b) + " · " + B.fmt(B.lastViewDay(b)) + "까지 열람";
     var pill = $("statusPill");
     pill.textContent = st.label;
     pill.className = "status s-" + st.key;
     renderTabs();
+    if (pickId) renderPicker();
     document.title = b.team + " · " + LEG_LABEL[leg] + (state.flight ? " " + state.flight : "") + " · 좌배도";
   }
 
@@ -173,6 +177,7 @@
     ended = true;
     clearTimeout(retryTimer);
     if (channel) { var old = channel; channel = null; sb.removeChannel(old); }
+    if (picker.open) picker.close();
     $("roomView").hidden = true;
     $("netbar").hidden = true;
     document.body.classList.remove("is-loading", "is-offline");
@@ -214,7 +219,7 @@
   }
 
   async function loadInitial() {
-    var bres = await sb.from("boards").select("id,slot,team,flight,flight_ret,start_date,end_date,closed_at").eq("id", room).maybeSingle();
+    var bres = await sb.from("boards").select("id,slot,team,artist,flight,flight_ret,start_date,end_date,closed_at").eq("id", room).maybeSingle();
     if (bres.error) throw bres.error;
     if (!bres.data || !B.isActive(bres.data)) { showEnded(); return; }
     setBoard(bres.data);
@@ -346,6 +351,7 @@
 
     if (mine && pending[m.opId]) { var cb = pending[m.opId]; delete pending[m.opId]; cb(info); }
     else if (!mine) announceRemote(op, info);
+    if (pickId) renderPicker();
   }
 
   function announceRemote(op, info) {
@@ -404,6 +410,7 @@
     syncHeader();
     tally();
     renderTabs();
+    if (pickId) renderPicker();
 
     if (aid && !document.body.contains(a)) {
       var n = $(aid);
@@ -461,7 +468,7 @@
   /* ---------- 좌석도 ---------- */
   function buildMap() {
     cabin.textContent = "";
-    cells = {}; inputs = {}; badges = {}; ORDER = [];
+    cells = {}; nameEls = {}; badges = {}; ORDER = [];
     cabin.classList.toggle("selecting", ui.selecting);
     cabin.classList.toggle("has-ours", state.ours.length > 0);
 
@@ -498,9 +505,11 @@
     var hint = $("mapHint");
     hint.textContent = "";
     if (ui.selecting) {
-      hint.innerHTML = "<b>좌석 선택 모드</b> — 좌석을 누르면 우리 좌석에 추가·해제됩니다. 이름을 입력하려면 모드를 끄세요.";
+      hint.innerHTML = "<b>좌석 선택 모드</b> — 좌석을 누르면 우리 좌석에 추가·해제됩니다. 탑승자를 고르려면 모드를 끄세요.";
     } else if (!state.ours.length) {
       hint.textContent = "위 설정에 좌석 번호를 붙여넣거나, ‘좌석 선택 모드’를 켜고 좌석을 눌러 우리 좌석을 표시하세요.";
+    } else if (!state.ours.some(function (sid) { return nameOf(sid); })) {
+      hint.textContent = "좌석을 누르면 아티스트 멤버·팀원 중에서 앉을 사람을 고를 수 있어요.";
     } else if (outside.length) {
       hint.textContent = "현재 열 범위 밖 좌석 " + outside.length + "석(" + outside.slice(0, 4).join(", ") + (outside.length > 4 ? "…" : "") + ")은 좌석도에 보이지 않습니다.";
     }
@@ -516,16 +525,12 @@
     var badge = el("span", "bag");
     code.appendChild(badge);
 
-    var inp = el("input");
-    inp.type = "text"; inp.id = "seat-" + id; inp.autocomplete = "off"; inp.spellcheck = false;
-    inp.maxLength = S.NAME_MAX;
-    inp.setAttribute("aria-label", id + " 이름");
-    inp.value = nameOf(id);
+    var nm = el("span", "nm", nameOf(id));
+    cell.id = "seat-" + id;
+    cell.tabIndex = 0;
+    cell.setAttribute("role", "button");
 
     if (ui.selecting) {
-      inp.readOnly = true; inp.tabIndex = -1;
-      cell.tabIndex = 0;
-      cell.setAttribute("role", "button");
       cell.setAttribute("aria-pressed", ours ? "true" : "false");
       cell.setAttribute("aria-label", id + (ours ? " 우리 좌석에서 빼기" : " 우리 좌석에 추가"));
       cell.addEventListener("click", function () { send({ t: "toggle", id: id }); });
@@ -533,20 +538,17 @@
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); send({ t: "toggle", id: id }); }
       });
     } else {
-      inp.addEventListener("input", function () { setName(id, inp.value); });
-      inp.addEventListener("keydown", function (e) {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
-        var pool = (ours && state.ours.length) ? state.ours : ORDER;
-        var nx = inputs[pool[pool.indexOf(id) + (e.shiftKey ? -1 : 1)]];
-        if (nx) { nx.focus(); nx.select(); } else inp.blur();
+      seatLabel(cell, id);
+      cell.addEventListener("click", function () { openPicker(id); });
+      cell.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPicker(id); }
       });
     }
 
     cell.appendChild(code);
-    cell.appendChild(inp);
+    cell.appendChild(nm);
     row.appendChild(cell);
-    cells[id] = cell; inputs[id] = inp; badges[id] = badge;
+    cells[id] = cell; nameEls[id] = nm; badges[id] = badge;
     ORDER.push(id);
     paintBadge(id);
   }
@@ -557,15 +559,26 @@
     badges[id].textContent = t > 0 ? String(t) : "";
   }
 
+  function seatLabel(cell, id) {
+    var v = nameOf(id);
+    cell.setAttribute("aria-label", id + " · " + (v || "탑승자 미지정") + " · 눌러서 탑승자 고르기");
+  }
   function paintName(id) {
     var v = nameOf(id);
-    if (inputs[id] && inputs[id].value !== v) inputs[id].value = v;
+    if (nameEls[id]) nameEls[id].textContent = v;
     if (cells[id]) {
       cells[id].classList.toggle("filled", v.trim().length > 0);
       cells[id].title = id + (v ? " · " + v : "");
+      if (!ui.selecting) seatLabel(cells[id], id);
     }
     var t = tRows[id];
-    if (t && t.name.value !== v) t.name.value = v;
+    if (t) paintNameBtn(t.name, id);
+  }
+  function paintNameBtn(btn, id) {
+    var v = nameOf(id);
+    btn.textContent = v || "탑승자 선택";
+    btn.classList.toggle("unset", !v);
+    btn.setAttribute("aria-label", id + " 탑승자: " + (v || "미지정") + " · 눌러서 고르기");
   }
 
   function paintBag(id) {
@@ -613,14 +626,14 @@
       return ui.filter !== "todo" || !nameOf(id).trim();
     });
     if (!list.length) {
-      tableHost.appendChild(el("div", "empty", "모든 인원의 이름이 입력되었습니다."));
+      tableHost.appendChild(el("div", "empty", "모든 좌석에 탑승자가 지정되었습니다."));
       return;
     }
 
     var scroll = el("div", "table-scroll");
     var tbl = el("table");
     var thead = el("thead"), hr = el("tr");
-    [["좌석", ""], ["이름", ""], ["위탁", "num"], ["핸드캐리", "num"], ["합계", "num"]].forEach(function (h) {
+    [["좌석", ""], ["탑승자", ""], ["위탁", "num"], ["핸드캐리", "num"], ["합계", "num"]].forEach(function (h) {
       var th = el("th", h[1], h[0]);
       th.scope = "col";
       hr.appendChild(th);
@@ -641,19 +654,10 @@
       tr.appendChild(tdS);
 
       var tdN = el("td");
-      var ni = el("input");
-      ni.type = "text"; ni.id = "tname-" + id; ni.placeholder = "이름 입력"; ni.autocomplete = "off";
-      ni.maxLength = S.NAME_MAX; ni.spellcheck = false;
-      ni.value = nameOf(id);
-      ni.setAttribute("aria-label", id + " 이름");
-      ni.addEventListener("input", function () { setName(id, ni.value); });
-      ni.addEventListener("keydown", function (e) {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
-        var nx = list[list.indexOf(id) + (e.shiftKey ? -1 : 1)];
-        var n = nx && $("tname-" + nx);
-        if (n) { n.focus(); n.select(); } else ni.blur();
-      });
+      var ni = el("button", "namebtn");
+      ni.type = "button"; ni.id = "tname-" + id;
+      paintNameBtn(ni, id);
+      ni.addEventListener("click", function () { openPicker(id); });
       tdN.appendChild(ni);
       tr.appendChild(tdN);
 
@@ -712,7 +716,7 @@
     }
     c.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center", inline: "center" });
     pulse(id);
-    if (!ui.selecting) inputs[id].focus({ preventScroll: true });
+    c.focus({ preventScroll: true });
   }
 
   function tally() {
@@ -792,12 +796,143 @@
 
   /* ================= 사용자 입력 → 변경 ================= */
   function setName(id, v) {
-    var op = { t: "name", leg: leg, id: id, v: S.cleanName(v) };
+    var op = { t: "name", leg: leg, id: id, v: S.cleanName(v).trim() };
+    var key = keyOf(op);
+    clearTimeout(timers[key]); delete timers[key];
     S.applyOp(full, op);       // 내 화면엔 즉시 반영
     paintName(id);
     tally();
-    sendLater(op, 150);
+    send(op);
   }
+
+  /* ================= 탑승자 고르기 ================= */
+  var picker = $("picker"), pickId = null;
+
+  /* 이 편에서 그 이름이 앉아 있는 다른 좌석들 */
+  function seatsOf(person, except) {
+    return Object.keys(state.names).filter(function (k) { return k !== except && state.names[k] === person; })
+      .sort(function (a, b) { return S.rowOf(a) - S.rowOf(b) || (a < b ? -1 : 1); });
+  }
+
+  function openPicker(id) {
+    if (ended || ui.selecting) return;
+    pickId = id;
+    $("pkInput").value = "";
+    renderPicker();
+    if (typeof picker.showModal === "function") picker.showModal(); else picker.setAttribute("open", "");
+    var here = picker.querySelector(".pchip.is-here");
+    if (here) here.focus(); else $("pkClose").focus();
+    var body = $("pkBody");
+    body.scrollTop = 0;
+    if (here) here.scrollIntoView({ block: "nearest" });
+  }
+  function closePicker() { if (picker.open) picker.close(); else pickId = null; }
+  picker.addEventListener("close", function () { pickId = null; });
+  picker.addEventListener("click", function (e) { if (e.target === picker) closePicker(); });
+  $("pkClose").addEventListener("click", closePicker);
+
+  function renderPicker() {
+    var id = pickId;
+    if (!id) return;
+    var cur = nameOf(id);
+    $("pkTitle").textContent = id + " 좌석";
+    $("pkSub").textContent = (board ? board.team + " · " : "") + LEG_LABEL[leg] + (state.flight ? " " + state.flight : "") +
+      (oursSet[id] ? " · 누가 앉나요?" : " · 우리 좌석이 아니에요. 고르면 우리 좌석에도 추가됩니다");
+
+    var body = $("pkBody"), top = body.scrollTop;
+    body.textContent = "";
+    var listed = {};
+    var artist = board && R.artist(board.artist);
+    var team = board && R.team(board.team);
+
+    function section(title, kind, members, emptyText) {
+      var sec = el("section", "pk-sec");
+      var h = el("h3");
+      h.appendChild(el("b", null, title));
+      var seated = members.filter(function (m) { return seatsOf(m).length; }).length;
+      h.appendChild(el("span", null, kind + (members.length ? " · " + seated + "/" + members.length + "명 배정" : "")));
+      sec.appendChild(h);
+      if (!members.length) { sec.appendChild(el("p", "pk-empty", emptyText)); body.appendChild(sec); return; }
+      var grid = el("div", "pk-grid");
+      members.forEach(function (m) {
+        listed[m] = true;
+        var b = el("button", "pchip");
+        b.type = "button";
+        b.appendChild(el("span", "pn", m));
+        var at = seatsOf(m, id);
+        if (m === cur) {
+          b.classList.add("is-here");
+          b.setAttribute("aria-pressed", "true");
+          b.appendChild(el("span", "ps", "여기"));
+        } else if (at.length) {
+          b.classList.add("is-taken");
+          b.appendChild(el("span", "ps", at[0]));
+          b.title = m + " · 지금 " + at.join(", ") + " · 누르면 " + id + "로 옮깁니다";
+        }
+        b.addEventListener("click", function () { assign(id, m, true); });
+        grid.appendChild(b);
+      });
+      sec.appendChild(grid);
+      body.appendChild(sec);
+    }
+
+    if (artist) section(artist.name, "아티스트", artist.members);
+    else if (board && board.artist) section(board.artist, "아티스트", [], "등록된 멤버 명단이 없어요 · 아래에 직접 입력하세요");
+    if (team) section(team.name, "팀원", team.members, "아직 등록된 팀원이 없어요 · 아래에 직접 입력하세요");
+    else if (board) section(board.team, "팀원", [], "등록된 팀원 명단이 없어요 · 아래에 직접 입력하세요");
+
+    /* 직접 입력해서 이 편에 앉아 있는 사람 (매니저 등) — 다른 좌석으로 옮길 때 쓰기 좋게 */
+    var extra = [];
+    Object.keys(state.names).forEach(function (k) {
+      var v = state.names[k];
+      if (v && !listed[v] && extra.indexOf(v) === -1) extra.push(v);
+    });
+    if (extra.length) section("직접 입력한 사람", "이 편", extra);
+
+    body.scrollTop = top;
+    $("pkNow").textContent = cur ? "지금 " + cur : "비어 있는 자리";
+    $("pkClear").hidden = !cur;
+  }
+
+  /* move: 명단에서 고른 사람이 다른 자리에 이미 있으면 그 자리는 비우고 이리로 옮김 */
+  function assign(id, person, move) {
+    person = S.cleanName(person).trim();
+    if (!person) return;
+    if (nameOf(id) === person) { closePicker(); return; }
+    var from = move ? seatsOf(person, id) : [];
+    if (!oursSet[id]) send({ t: "toggle", id: id });
+    from.forEach(function (k) { setName(k, ""); });
+    setName(id, person);
+    closePicker();
+    toast(from.length ? person + " · " + from[0] + " → " + id + " 로 옮겼습니다" : id + " · " + person);
+  }
+
+  R.ROLES.forEach(function (role) {
+    var b = el("button", "small", role);
+    b.type = "button";
+    b.addEventListener("click", function () {
+      var inp = $("pkInput");
+      var rest = inp.value.replace(new RegExp("^(" + R.ROLES.join("|") + ")\\s*"), "");
+      inp.value = role + " " + rest;
+      inp.focus();
+      try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+    });
+    $("pkRoles").appendChild(b);
+  });
+  $("pkFree").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var v = $("pkInput").value.trim();
+    if (!v) { $("pkInput").focus(); return; }
+    assign(pickId, v, false);
+  });
+  $("pkClear").addEventListener("click", function () {
+    var id = pickId;
+    if (!id) return;
+    var was = nameOf(id);
+    setName(id, "");
+    closePicker();
+    toast(id + " 자리를 비웠습니다" + (was ? " (" + was + ")" : ""));
+  });
 
   function setBag(id, key, v) {
     v = Math.max(0, Math.min(99, v | 0));
