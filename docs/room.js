@@ -843,6 +843,22 @@
     body.textContent = "";
     var listed = {};
     var artist = board && R.artist(board.artist);
+
+    /* 귀국편: 출국편에 탔던 사람은 또렷하게(출국 좌석 표시), 안 탔던 사람은 흐리게 */
+    var outSeat = {}, outCount = 0;
+    if (leg === "ret") {
+      Object.keys(full.out.names).forEach(function (k) {
+        var v = full.out.names[k];
+        if (v && !outSeat[v]) { outSeat[v] = k; outCount++; }
+      });
+    }
+    var compare = outCount > 0;
+    if (compare) {
+      var lg = el("p", "pk-legend");
+      lg.appendChild(el("span", "lg-on", "출국편 탑승 " + outCount + "명"));
+      lg.appendChild(document.createTextNode("은 또렷하게, 출국편에 없던 사람은 흐리게 보여요"));
+      body.appendChild(lg);
+    }
     var team = board && R.team(board.team);
 
     function section(title, kind, members, emptyText) {
@@ -850,7 +866,9 @@
       var h = el("h3");
       h.appendChild(el("b", null, title));
       var seated = members.filter(function (m) { return seatsOf(m).length; }).length;
-      h.appendChild(el("span", null, kind + (members.length ? " · " + seated + "/" + members.length + "명 배정" : "")));
+      var wentN = members.filter(function (m) { return outSeat[m]; }).length;
+      h.appendChild(el("span", null, kind + (members.length ? " · " + seated + "/" + members.length + "명 배정" : "") +
+        (compare && members.length ? " · 출국 " + wentN + "명" : "")));
       sec.appendChild(h);
       if (!members.length) { sec.appendChild(el("p", "pk-empty", emptyText)); body.appendChild(sec); return; }
       var grid = el("div", "pk-grid");
@@ -868,6 +886,13 @@
           b.classList.add("is-taken");
           b.appendChild(el("span", "ps", at[0]));
           b.title = m + " · 지금 " + at.join(", ") + " · 누르면 " + id + "로 옮깁니다";
+        } else if (compare && outSeat[m]) {
+          b.appendChild(el("span", "ps ps-out", "출국 " + outSeat[m]));
+          b.title = m + " · 출국편 " + outSeat[m] + " 탑승 · 귀국편 아직 미지정";
+        }
+        if (compare) {
+          b.classList.add(outSeat[m] ? "went-out" : "no-out");
+          if (!outSeat[m] && m !== cur) b.title = m + " · 출국편에는 없던 사람" + (at.length ? " · 지금 " + at.join(", ") : "");
         }
         b.addEventListener("click", function () { assign(id, m, true); });
         grid.appendChild(b);
@@ -883,11 +908,15 @@
 
     /* 직접 입력해서 이 편에 앉아 있는 사람 (매니저 등) — 다른 좌석으로 옮길 때 쓰기 좋게 */
     var extra = [];
-    Object.keys(state.names).forEach(function (k) {
-      var v = state.names[k];
-      if (v && !listed[v] && extra.indexOf(v) === -1) extra.push(v);
-    });
-    if (extra.length) section("직접 입력한 사람", "이 편", extra);
+    function addExtra(names) {
+      Object.keys(names).forEach(function (k) {
+        var v = names[k];
+        if (v && !listed[v] && extra.indexOf(v) === -1) extra.push(v);
+      });
+    }
+    addExtra(state.names);
+    if (compare) addExtra(full.out.names);   // 출국편에만 직접 입력한 사람(매니저 등)도 귀국편에서 바로 고르게
+    if (extra.length) section("직접 입력한 사람", compare ? "출국·귀국편" : "이 편", extra);
 
     body.scrollTop = top;
     $("pkNow").textContent = cur ? "지금 " + cur : "비어 있는 자리";

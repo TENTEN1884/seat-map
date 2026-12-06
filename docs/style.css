@@ -662,6 +662,15 @@ button, .btnlink, .legtab, .seat, .switch{-webkit-tap-highlight-color:transparen
 .pchip.is-taken .pn{font-weight:500}
 .pchip.is-here{background:var(--jade); border-color:var(--jade); color:var(--paper)}
 .pchip.is-here .ps{color:var(--paper); opacity:.8; font-family:inherit}
+/* 귀국편: 출국편에 탔던 사람 강조 */
+.pk-legend{margin:10px 0 0; font-size:12px; color:var(--muted); line-height:1.5}
+.pk-legend .lg-on{color:var(--jade); font-weight:600; background:var(--jade-wash); border-radius:999px; padding:1px 8px}
+.pchip.went-out{border-color:var(--jade); border-color:color-mix(in srgb, var(--jade) 60%, var(--line)); box-shadow:inset 3px 0 0 var(--jade)}
+.pchip .ps-out{color:var(--jade); font-weight:600}
+.pchip.no-out:not(.is-here){opacity:.42; border-style:dashed; background:transparent}
+.pchip.no-out:not(.is-here) .pn{font-weight:400}
+.pchip.no-out:hover{opacity:.85}
+.pchip.went-out.is-taken{box-shadow:inset 3px 0 0 color-mix(in srgb, var(--jade) 50%, transparent)}
 .pk-free{padding:12px 20px 10px; border-top:1px solid var(--line-soft); background:var(--surface-2); display:flex; flex-direction:column}
 .pk-free .lab{margin-bottom:6px}
 .pk-roles{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px}
