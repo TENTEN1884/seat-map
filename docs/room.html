@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@300;400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=20261206b">
+<link rel="stylesheet" href="style.css?v=20261207a">
 <script>
   /* 테마를 먼저 적용해 깜빡임 방지 */
   (function(){ try { var t = localStorage.getItem("seat.theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch(e){} })();
@@ -140,6 +140,8 @@
     <div class="stat is-bag"><dt>핸드캐리 합계</dt><dd id="hcN">0</dd></div>
   </dl>
 
+  <div class="work">
+  <div class="col-map" id="colMap">
   <section class="sechead">
     <h2>좌석도</h2>
     <span class="meta" id="mapMeta">2-4-2</span>
@@ -160,6 +162,9 @@
     <span class="k-bag"><i></i>수하물 있음</span>
     <span class="k-live"><i></i>다른 사람이 방금 수정</span>
   </div>
+  </div>
+
+  <div class="col-table">
 
   <section class="sechead">
     <h2>인원별 수하물</h2>
@@ -187,6 +192,8 @@
     <button type="button" class="danger" id="clearBtn">이름·수하물 전체 지우기</button>
   </div>
   <p class="hint">좌석 칸이나 표의 이름 칸을 누르면 탑승자를 고를 수 있어요. 어느 쪽에서 골라도 같이 반영되고, 같은 링크로 접속한 모든 사람에게 바로 보입니다.</p>
+  </div>
+  </div>
 
   <footer id="seatNote"></footer>
 </div>
@@ -217,10 +224,10 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
-<script src="config.js?v=20261206b"></script>
-<script src="boards.js?v=20261206b"></script>
-<script src="shared.js?v=20261206b"></script>
-<script src="roster.js?v=20261206b"></script>
-<script src="room.js?v=20261206b"></script>
+<script src="config.js?v=20261207a"></script>
+<script src="boards.js?v=20261207a"></script>
+<script src="shared.js?v=20261207a"></script>
+<script src="roster.js?v=20261207a"></script>
+<script src="room.js?v=20261207a"></script>
 </body>
 </html>

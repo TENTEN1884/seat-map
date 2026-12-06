@@ -1174,6 +1174,15 @@
     toast._t = setTimeout(function () { t.classList.remove("show"); }, remote ? 3200 : 2200);
   }
 
+  /* 태블릿 가로·PC: 좌석도 칸을 요약 바로 아래에 고정하려고 요약 높이를 CSS에 알려줌 */
+  (function () {
+    var st = $("stats");
+    function setH() { document.documentElement.style.setProperty("--stats-h", st.offsetHeight + "px"); }
+    setH();
+    if (window.ResizeObserver) new ResizeObserver(setH).observe(st);
+    else window.addEventListener("resize", setH);
+  })();
+
   /* ================= 시작 ================= */
   derive();
   renderAll();
